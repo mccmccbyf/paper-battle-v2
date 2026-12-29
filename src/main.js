@@ -14,6 +14,7 @@ const realmOf = key => Realms.find(x => x.key === key) || Realms[0]
 const sceneImage = key => imageFor('scenes/' + key)
 
 const icons = {
+  skill:'<path d="M3 12L12 3L21 12L12 21ZM12 1V6M12 18V23M1 12H6M18 12H23"/><path fill="currentColor" d="M12 8L15 12L12 16L9 12Z"/>',
   world:'<path d="M1 19L9 5L14 13L17 8L23 19ZM6 11L9 13L11 9M13 19L15 16"/><circle cx="16" cy="4" r="1.7"/>',
   book:'<path d="M2 5Q7 3 12 6Q17 3 22 5V20Q17 18 12 21Q7 18 2 20ZM12 6V21M5 9L9 10M15 10L19 9M5 13L9 14M15 14L19 13"/>',
   log:'<path d="M5 3H19Q22 3 22 6V8H18M18 6Q18 3 20 3M18 6V18Q18 21 15 21H4Q2 21 2 18V16H14V18Q14 21 16 21M5 16V3M8 8H14M8 12H13"/>',
@@ -150,7 +151,55 @@ let selected = null, flash = null, timer, contactTimer, selection = [], mode = '
 let campUpgradeTarget = null, campUpgradeChoices = []
 
 const categories = { 特殊:['特','teal'], 攻击:['攻','red'], 武器:['武','gold'], 防御:['防','blue'], 补血:['愈','green'], 效果:['效','purple'] }
-const skillTitles = { craft:'制造装备', hide:'隐身', seal:'封印', boost:'星轨爆发', burn:'燃纸', trap:'暗置盖牌' }
+const skillTitles = { craft:'制造装备', hide:'隐身', seal:'封印', boost:'星轨爆发', steal:'偷牌', burn:'燃纸', trap:'暗置盖牌' }
+
+function skillControl(p) {
+  const state = game.skillStatus(p)
+  if (!state || p.dead || game.phase === 'over') return ''
+  const title = skillTitles[roleOf(p).power]
+  const ready = state === '就绪' && !flash && isMyTurn()
+  const status = ready ? '发动技能' : state === '就绪' ? '结算中' : state
+  return action('skill', `<span>${title}<small>${status}</small></span>`, 'skill', 'skillControl',
+    `${ready ? '' : 'disabled '}title="${roleOf(p).skill || ''}"`)
+}
+
+function equippedItems(p) {
+  const items = Object.entries(p.gear).map(([slot, piece]) => {
+    const c = Demo.cards[piece.name]
+    const stat = slot === 'shield'
+      ? `耐久 ${fmtNum(piece.hp)}${piece.uses != null ? ` · 剩 ${piece.uses} 次` : ''}`
+      : slot === 'weapon' || slot === 'second' ? `攻击 +${c.value}` : c.desc
+    const badge = slot === 'shield' ? fmtNum(piece.hp) : (slot === 'weapon' || slot === 'second') ? `+${c.value}` : null
+    return { slot, name: c.name, art: c.art, stat, badge, detail: c.detail || c.desc }
+  })
+  if (p.cage > 0) {
+    items.push({ slot: 'cage', name: '囚笼', art: Demo.cards.囚笼.art, stat: `总耐久 ${fmtNum(p.cage)}`, badge: fmtNum(p.cage), detail: '必须先击破囚笼才能攻击其他角色。' })
+  }
+  if (p.traps?.length) {
+    const isMine = p.side === mySeat()
+    items.push({
+      slot: 'trap', name: isMine ? `暗置：${p.traps.map(t => t.name).join('、')}` : '暗置盖牌',
+      art: Demo.cards[isMine ? p.traps[0].name : '烟雾弹'].art,
+      stat: `${p.traps.length} 张待触发`, badge: `×${p.traps.length}`,
+      detail: isMine ? '敌方出招或蓄力核爆时自动触发反制！' : '对方埋伏了暗置盖牌，出招请小心反制！'
+    })
+  }
+  return items
+}
+
+function equipmentRing(p) {
+  const items = equippedItems(p)
+  if (!items.length || p.dead) return ''
+  const rows = Math.ceil(items.length / 2)
+  return `<div class="equipmentRing" style="--rows:${rows}">${items.map((item, idx) => {
+    const count = idx % 2 ? Math.floor(items.length / 2) : rows
+    const y = Math.floor(idx / 2) - (count - 1) / 2
+    const label = `${item.name} · ${item.stat}`
+    const content = `<img draggable="false" alt="" src="${imageFor('art' + item.art)}">${item.badge != null ? `<b>${item.badge}</b>` : ''}`
+    return action(`gear:${p.side}-${item.slot}`, content, '', `gearIcon ${item.slot}`,
+      `title="${label}" style="--side:${idx % 2 ? 1 : -1};--y:${y};--bend:${Math.abs(y)}"`)
+  }).join('')}</div>`
+}
 
 function heroName(i) { return roleOf(game.players[i]).name }
 function sideName(i) {
@@ -246,7 +295,7 @@ function renderPlayer(p, i) {
   el.style.setProperty('--hit-delay', flash && prefs.motion ? Math.round(cueFor(flash).duration / prefs.speed * cueFor(flash).impact) + 'ms' : '0ms')
   el.innerHTML =
     intentHtml + chargeHtml +
-    `<div class="portrait ${delta < 0 ? 'ouch' : ''}"><div class="pedestal"></div>${figure(p.id, slotIdx % 2 === 1)}</div>` +
+    `<div class="portrait ${delta < 0 ? 'ouch' : ''}"><div class="pedestal"></div>${figure(p.id, slotIdx % 2 === 1)}${equipmentRing(p)}</div>` +
     ring + hit +
     `<div class="stats">
       <div class="nameplate">
@@ -397,6 +446,7 @@ function paint() {
   const orbs = Array.from({ length: Math.max(p.maxAp, p.ap) }, (_, idx) => `<i class="ap-orb ${idx < p.ap ? 'full' : ''}"></i>`).join('')
   const comboTxt = p.seal === '攻击' ? '攻击已封印' : (p.attacks > 0 ? `连击 <b>×${game.comboMult(p)}</b> (${p.attacks}段)` : '无限连攻 · 连击加倍')
   $('commands').innerHTML =
+    skillControl(p) +
     `<div class="ap-bar" title="每回合回复墨力，燃烧手牌可+1墨力；只要墨力足够可无限连攻"><span>墨力</span><div class="ap-orbs">${orbs}</div><span>${p.ap}/${p.maxAp}</span></div>` +
     `<div class="attacks">${icon('attack')}<span>${comboTxt}</span></div>` +
     action(over ? (game.mode === 'expedition' ? 'expContinue' : netState.active ? 'pvp' : 'setup') : 'end',
@@ -607,7 +657,17 @@ function decision() {
 
 function skillPanel() {
   const opts = game.skillOptions()
-  if (game.skill === 'hide') return commit(game.activate(0))
+  if (!opts.length) return
+  if (['hide', 'steal'].includes(game.skill)) {
+    if (!sendGuestAction({ kind: 'skill', index: 0 })) commit(game.activate(0))
+    return
+  }
+  if (game.skill === 'boost') {
+    mode = 'skill'
+    const list = opts.map((o, i) => action('skillUse:' + i, o.name, '', 'pill on')).join('')
+    panel('星轨爆发 · 选择本回合增幅', `<p>${roleOf(game.current).skill}</p><div class="row center">${list}</div>`)
+    return
+  }
   mode = 'skill'
   const craft = game.skill === 'craft'
   const list = opts.map((o, i) => craft
@@ -678,6 +738,13 @@ function show(name, arg) {
       const pile = game.mode === 'expedition' ? game.playerPile : game.pile
       const disc = game.mode === 'expedition' ? game.playerDiscard : game.discard
       panel('牌库状态', `<p>剩余抽牌堆 <b>${pile.length}</b> 张，弃牌堆 <b>${disc.length}</b> 张。摸空后自动洗回。</p>`)
+      break
+    }
+    case 'gear': {
+      const [side, slot] = arg.split('-')
+      const item = equippedItems(game.players[+side]).find(x => x.slot === slot)
+      if (!item) return closePanel()
+      panel(`${heroName(+side)} · ${item.name}`, `<div class="gearDetail"><img src="${imageFor('art' + item.art)}" alt=""><div><h3>${item.stat}</h3><p>${item.detail}</p></div></div>`)
       break
     }
     case 'profile': {

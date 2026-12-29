@@ -401,17 +401,6 @@ export class DuelV2 {
     }
     p.hidden = false
 
-    if (powerOf(p) === 'steal' && p.turn % 3 === 0) {
-      let stolen = 0
-      for (const q of this.enemies) if (!q.hidden && q.hand.length) {
-        p.hand.push(...q.hand.splice(Math.floor(Math.random() * q.hand.length), 1))
-        stolen++
-      }
-      const extra = this.drawFor(p, 1)
-      p.hand.push(...extra)
-      this.record(`偷取 ${stolen} 张，再摸 ${extra.length} 张`)
-    }
-
     const drawNum = powerOf(p) === 'choose' ? 4 : Demo.draw
     const drawn = this.drawFor(p, drawNum)
     if (powerOf(p) === 'choose' && drawn.length > 2) {
@@ -666,14 +655,25 @@ export class DuelV2 {
     return options
   }
 
+  skillStatus(p) {
+    const k = powerOf(p)
+    if (!['boost', 'craft', 'hide', 'seal', 'steal'].includes(k)) return null
+    if (p.dead || this.phase === 'over') return '已结束'
+    if (p === this.current && p.skillUsed) return '已发动'
+    const cd = ['craft', 'seal'].includes(k) ? 2 : 3
+    if (k !== 'boost' && (p.turn % cd !== 0 || p !== this.current)) {
+      return (cd - (p.turn % cd)) + ' 回合后'
+    }
+    if (p !== this.current) return '等待回合'
+    if (k === 'boost' && p.started) return '本回合已错过'
+    if (this.phase !== 'play') return '暂不可用'
+    if (k === 'craft' && p.seal === '装备') return '装备被封印'
+    if (k === 'seal' && this.enemies.every(q => q.hidden)) return '无目标'
+    return '就绪'
+  }
+
   get skill() {
-    const p = this.current, k = powerOf(p)
-    if (this.phase !== 'play' || p.skillUsed) return null
-    if (k === 'boost' && !p.started) return k
-    if (k === 'craft' && p.turn % 2 === 0) return k
-    if (k === 'seal' && p.turn % 2 === 0) return k
-    if (k === 'hide' && p.turn % 3 === 0) return k
-    return null
+    return this.skillStatus(this.current) === '就绪' ? powerOf(this.current) : null
   }
 
   skillOptions() {
@@ -682,6 +682,7 @@ export class DuelV2 {
       case 'craft': return Object.values(Demo.cards).filter(c => c.slot && !this.sealed(p, c)).flatMap(c =>
         this.targets(c).map(t => ({ name: c.name, ...t })))
       case 'hide': return [{ name: '隐身', side: p.side }]
+      case 'steal': return [{ name: '偷牌', side: p.side }]
       case 'seal': return this.enemies.filter(q => !q.hidden).flatMap(q =>
         ['攻击', '回血', '装备'].map(name => ({ name, side: q.side })))
       case 'boost': return ['攻击', '回血', '墨力+2'].map(name => ({ name, side: p.side }))
@@ -703,12 +704,21 @@ export class DuelV2 {
     } else if (k === 'hide') {
       p.hidden = true
       result = '隐身至下次摸牌'
+    } else if (k === 'steal') {
+      let stolen = 0
+      for (const enemy of this.enemies) if (!enemy.hidden && enemy.hand.length) {
+        p.hand.push(...enemy.hand.splice(Math.floor(Math.random() * enemy.hand.length), 1))
+        stolen++
+      }
+      const extra = this.drawFor(p, 1)
+      p.hand.push(...extra)
+      result = `偷取 ${stolen} 张，再摸 ${extra.length} 张`
     } else if (opt.name === '墨力+2') {
       p.ap += 2
       result = '星轨爆发 · 本回合墨力 +2'
     } else {
       p.boost = opt.name
-      result = '本回合' + opt.name + '翻倍'
+      result = '本回合' + opt.name + '增幅激活'
     }
     this.record(result)
     return { source: p.side, target: q.side, card: k === 'craft' ? opt.name : null, skill: k, number: 0, result, before: this.players.map(x => x.hp) }
@@ -762,7 +772,12 @@ export class DuelV2 {
     if (c.kind === 'barrier') p.gear[slot].uses = this.field.key === 'sea' ? 4 : 3
     if (slot === 'magnet') {
       const count = this.clearGear(this.enemies.filter(q => !q.hidden), true)
-      return '吸回 ' + count + ' 件 · 持续生效'
+      // 磁铁也能吸走敌方套在我方身上的囚笼（V0.8.1 规则融合）
+      let cagesCleared = 0
+      for (const ally of this.allies) {
+        if (ally.cage > 0) { ally.cage = 0; cagesCleared++ }
+      }
+      return `吸回 ${count} 件装备${cagesCleared ? `并吸走 ${cagesCleared} 座囚笼` : ''} · 持续生效`
     }
     const oc = this.mechCount(p) >= 2 ? ' · ⚙️机械超频激活!' : ''
     return c.desc + oc
