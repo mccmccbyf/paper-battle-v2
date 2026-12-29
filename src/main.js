@@ -210,13 +210,16 @@ function renderPlayer(p, i) {
   el.hidden = false
   el.dataset.side = String(i)
   const delta = flash?.before ? round1(p.hp - flash.before[i]) : 0
-  const pct = Math.max(0, Math.min(100, (p.hp / p.max) * 100))
   const shield = p.gear.shield
   const totalShield = round1((shield ? shield.hp : 0) + (p.guard || 0))
+  const totalCap = Math.max(p.max, round1(p.hp + totalShield))
+  const pct = Math.max(0, Math.min(100, (p.hp / totalCap) * 100))
+  const priorHp = Math.max(0, round1(p.hp - delta))
+  const priorPct = Math.max(pct, Math.min(100, (priorHp / totalCap) * 100))
+  const shieldPct = Math.max(0, Math.min(100 - pct, (totalShield / totalCap) * 100))
   const ring = totalShield > 0 ? `<div class="shieldState ${shield?.uses ? 'waterState' : 'steelState'}"><i style="--ring:0"></i></div>` : ''
   const hit = delta ? `<strong class="hit ${delta > 0 ? 'healed' : ''}">${delta > 0 ? '+' : ''}${fmtNum(delta)}</strong>` : ''
   const gear = Object.values(p.gear).map(gearText)
-  if (p.guard) gear.unshift(`护盾 ${fmtNum(p.guard)}`)
   const bonus = game.bonus(p)
   const summary = p.dead ? '已离场' : gear.length ? gear[0] + (gear.length > 1 ? ` 等${gear.length}件` : '') : (roleOf(p).archetype || '首领')
 
@@ -250,10 +253,14 @@ function renderPlayer(p, i) {
         <h2>${heroName(i)}</h2>
         <span class="side ${p.team ? 'enemy' : ''}">${p.dead ? '阵亡' : sideName(i)}</span>
         <span class="opcards">${icon('hand')}${p.hand.length}</span>
-        <div class="hp">${icon('heart')}<strong class="post">${fmtNum(p.hp)}</strong><strong class="prior">${fmtNum(p.hp - delta)}</strong><small>/${fmtNum(p.max)}</small></div>
+        <div class="hp">${icon('heart')}<strong class="post">${fmtNum(p.hp)}</strong><strong class="prior">${fmtNum(p.hp - delta)}</strong><small>/${fmtNum(p.max)}</small>${totalShield > 0 ? `<span class="hp-shield-num" title="白色护盾">+${fmtNum(totalShield)}</span>` : ''}</div>
       </div>
-      <div class="hp-track"><div class="hp-fill ${pct <= 28 ? 'low' : ''}" style="width:${pct.toFixed(1)}%"></div></div>
-      <div class="loadout">${bonus ? `<b>攻+${fmtNum(bonus)}</b>` : ''}${totalShield ? `<b>盾${fmtNum(totalShield)}</b>` : ''}<span>${summary}</span></div>
+      <div class="hp-track">
+        ${delta < 0 ? `<div class="hp-ghost" style="width:${priorPct.toFixed(1)}%"></div>` : ''}
+        <div class="hp-fill ${pct <= 28 ? 'low' : ''}" style="width:${pct.toFixed(1)}%"></div>
+        ${totalShield > 0 ? `<div class="hp-shield-fill" style="left:${pct.toFixed(1)}%;width:${shieldPct.toFixed(1)}%"></div>` : ''}
+      </div>
+      <div class="loadout">${bonus ? `<b>攻+${fmtNum(bonus)}</b>` : ''}<span>${summary}</span></div>
       ${markTags.length ? `<div class="marks-row">${markTags.join('')}</div>` : ''}
     </div>` +
     action('profile:' + i, '', '', 'inspect', `aria-label="查看${heroName(i)}详情"`)
