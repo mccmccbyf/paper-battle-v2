@@ -204,16 +204,21 @@ function openDraftPanel() {
     const home = realmOf(r.home)
     const hpVal = isExp ? r.hp + 4 : r.hp
     return `<button class="draft-card" data-act="draftPick:${id}">
-      <img src="${imageFor(artLabel(id, 0))}" alt="${r.name}">
+      <div class="draft-art"><img src="${imageFor(artLabel(id, 0))}" alt="${r.name}"></div>
       <h3>${r.name}</h3>
-      <div class="draft-meta">${r.archetype} · ${hpVal} 血 · ${home.name}</div>
+      <div class="draft-badges">
+        <span class="draft-tag">${r.archetype}</span>
+        <span class="draft-tag hp">♥ ${hpVal}</span>
+        <span class="draft-tag realm">${home.name}</span>
+      </div>
       <p>${r.skill}</p>
+      <span class="draft-cta">选择出战</span>
     </button>`
   }).join('')
 
   const headerNote = isExp
-    ? `<p>从随机抽取的 <b>3 位英雄</b> 中挑选 1 位踏上远征（附带 10 张专属初始牌组 + 1 件随机遗物）：</p>`
-    : `<p>开局空间：<b>${rInfo.name}（${rInfo.law}：${rInfo.lawDesc}）</b> — 挑一位最契合当前法则的英雄出战！</p>`
+    ? `<div class="draft-realm-banner"><img src="${sceneImage('forest')}" alt=""><div><b>🗺️ 纸上远征 · 随机三选一</b><small>挑选 1 位英雄出征，附带 10 张专属初始牌组 + 1 件随机遗物，连闯 5 关挑战终极首领！</small></div></div>`
+    : `<div class="draft-realm-banner"><img src="${sceneImage(rInfo.key)}" alt=""><div><b>开局空间：${rInfo.name} · 【${rInfo.law}】</b><small>${rInfo.lawDesc} — 挑一位最契合当前法则的英雄出战！</small></div></div>`
 
   const footerBtns = `
     <div class="row between" style="margin-top:8px">
