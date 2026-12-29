@@ -123,9 +123,15 @@ function sendGuestAction(payload) {
 
 function handlePeerMessage(msg) {
   if (!msg || typeof msg !== 'object') return
-  if (netState.role === 'guest' && msg.type === 'state') {
+  if (netState.role === 'guest' && msg.type === 'draft') {
+    draftState = { context: 'pvp', options: msg.options, rerolls: 0, scene: msg.scene, lockedHero: null }
+    openDraftPanel()
+  } else if (netState.role === 'host' && msg.type === 'draftPick') {
+    pvpDraft.guestHero = msg.heroId
+    tryStartPvpAfterDraft()
+  } else if (netState.role === 'guest' && msg.type === 'state') {
     game = DuelV2.restore(msg.state)
-    if (modal.open && ['pvp', 'choices', 'target', 'proxy', 'skill'].includes(mode)) {
+    if (modal.open && ['pvp', 'draft', 'choices', 'target', 'proxy', 'skill'].includes(mode)) {
       modal.close(); mode = ''
     }
     advance(msg.event || null, true)
@@ -147,8 +153,79 @@ function handlePeerMessage(msg) {
   }
 }
 
-let selected = null, flash = null, timer, contactTimer, selection = [], mode = '', tab = '战斗卡', filter = '全部', setup = {}, chosenAs = null
+let selected = null, flash = null, timer, contactTimer, selection = [], mode = '', tab = '战斗卡', filter = '全部', setup = { count: 2, scene: 'peak' }, chosenAs = null
 let campUpgradeTarget = null, campUpgradeChoices = []
+let draftState = null
+let pvpDraft = { hostHero: null, guestHero: null, scene: 'peak' }
+let expPickAll = false
+
+function drawThreeHeroes(exclude = []) {
+  const pool = Records.characters.filter(c => c.power && !exclude.includes(c.id)).map(c => c.id)
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[pool[i], pool[j]] = [pool[j], pool[i]]
+  }
+  return pool.slice(0, 3)
+}
+
+function startPvpDraft() {
+  const scene = Realms[Math.floor(Math.random() * Realms.length)].key
+  const hostOpts = drawThreeHeroes()
+  const guestOpts = drawThreeHeroes(hostOpts)
+  pvpDraft = { hostHero: null, guestHero: null, scene }
+  draftState = { context: 'pvp', options: hostOpts, rerolls: 0, scene, lockedHero: null }
+  net.send({ type: 'draft', options: guestOpts, scene })
+  openDraftPanel()
+}
+
+function tryStartPvpAfterDraft() {
+  if (netState.role !== 'host' || !pvpDraft.hostHero || !pvpDraft.guestHero) return
+  game = new DuelV2({ count: 2, ids: [pvpDraft.hostHero, pvpDraft.guestHero], scene: pvpDraft.scene, mode: 'pvp' })
+  draftState = null
+  syncNav(); battleAudio.stopCue(); commit()
+}
+
+function openDraftPanel() {
+  if (!draftState) return
+  mode = 'draft'
+  const rInfo = realmOf(draftState.scene || 'peak')
+  const isExp = draftState.context === 'expedition'
+  const isPvp = draftState.context === 'pvp'
+  const title = isExp ? '🗺️ 纸上远征 · 三选一出征英雄' : isPvp ? '🌐 联机对战 · 双方三选一选将' : `⚔️ 自由对战（${draftState.count === 4 ? '2v2' : '1v1'}）· 三选一选将`
+
+  if (draftState.lockedHero) {
+    const picked = Records.characters[draftState.lockedHero - 1]
+    panel(title, `<div class="camp-box" style="margin:14px 0"><h3>✅ 已锁定：${picked.name}</h3><p style="min-height:0">⏳ 正在等待联机对手选择英雄，选完即刻开战...</p></div>`, true, true)
+    return
+  }
+
+  const cards = draftState.options.map(id => {
+    const r = Records.characters[id - 1]
+    const home = realmOf(r.home)
+    const hpVal = isExp ? r.hp + 4 : r.hp
+    return `<button class="draft-card" data-act="draftPick:${id}">
+      <img src="${imageFor(artLabel(id, 0))}" alt="${r.name}">
+      <h3>${r.name}</h3>
+      <div class="draft-meta">${r.archetype} · ${hpVal} 血 · ${home.name}</div>
+      <p>${r.skill}</p>
+    </button>`
+  }).join('')
+
+  const headerNote = isExp
+    ? `<p>从随机抽取的 <b>3 位英雄</b> 中挑选 1 位踏上远征（附带 10 张专属初始牌组 + 1 件随机遗物）：</p>`
+    : `<p>开局空间：<b>${rInfo.name}（${rInfo.law}：${rInfo.lawDesc}）</b> — 挑一位最契合当前法则的英雄出战！</p>`
+
+  const footerBtns = `
+    <div class="row between" style="margin-top:8px">
+      <div>${isExp ? action('expToggleAll', '切换全部 13 位自选', '', 'pill') : ''}</div>
+      <div class="row">
+        ${draftState.rerolls > 0 ? action('draftReroll', `🔄 换一批（剩 ${draftState.rerolls} 次）`, '', 'pill') : ''}
+        ${!isPvp ? action('close', '返回', '', 'pill') : ''}
+      </div>
+    </div>`
+
+  panel(title, headerNote + `<div class="draft-grid">${cards}</div>` + footerBtns, true, isPvp)
+}
 
 const categories = { 特殊:['特','teal'], 攻击:['攻','red'], 武器:['武','gold'], 防御:['防','blue'], 补血:['愈','green'], 效果:['效','purple'] }
 const skillTitles = { craft:'制造装备', hide:'隐身', seal:'封印', boost:'星轨爆发', steal:'偷牌', burn:'燃纸', trap:'暗置盖牌' }
@@ -468,12 +545,13 @@ function panel(title, content, wide = false, forced = false) {
 function openExpeditionPanel() {
   mode = 'expedition'
   if (!expedition || expedition.status === 'victory' || expedition.status === 'defeat') {
+    if (!expPickAll) {
+      draftState = { context: 'expedition', options: drawThreeHeroes(), rerolls: 1, scene: 'forest' }
+      openDraftPanel()
+      return
+    }
     const playable = Records.characters.filter(c => c.power)
-    const banner = expedition?.status === 'victory'
-      ? `<p style="color:#167a34;font-weight:700">🎉 上次远征大获全胜！选择一位新英雄开启下一轮挑战：</p>`
-      : expedition?.status === 'defeat'
-        ? `<p style="color:#a3281d;font-weight:700">💀 上次远征惜败。重新挑选英雄再战江湖：</p>`
-        : `<p><b>纸上远征（Roguelike 构筑模式）</b>：携带 10 张专属初始牌组 + 1 件随机遗物，连闯 5 关（含笔墨营地「红笔改卡」与终极首领战）！</p>`
+    const banner = `<div class="row between" style="margin-bottom:8px"><p style="margin:0">全部 13 位英雄自由挑选（附带 10 张专属初始牌组 + 1 件随机遗物）：</p>${action('expToggleAll', '🎲 切回随机三选一', '', 'pill on')}</div>`
     const cards = playable.map(r => `
       <button class="hero-pick" data-act="expStart:${r.id}">
         <img src="${imageFor(artLabel(r.id, 0))}" alt="${r.name}">
@@ -481,7 +559,7 @@ function openExpeditionPanel() {
         <span class="arch">${r.archetype} · ${r.hp + 4}血</span>
         <small>${r.skill}</small>
       </button>`).join('')
-    panel('🗺️ 纸上远征 · 选择出征英雄', banner + `<div class="hero-grid">${cards}</div>`, true)
+    panel('🗺️ 纸上远征 · 自选出征英雄', banner + `<div class="hero-grid">${cards}</div>`, true)
     return
   }
 
@@ -914,8 +992,52 @@ function act(key) {
       net.close()
       netState = { active: false, role: null, mySeat: 0, roomCode: '', inviteUrl: '', status: '未联机' }
       syncNav()
-      game = new DuelV2({ count: setup.count, scene: setup.scene, mode: 'duel' })
-      battleAudio.stopCue(); commit(); break
+      draftState = { context: 'duel', count: setup.count || 2, scene: setup.scene || 'peak', options: drawThreeHeroes(), rerolls: 1 }
+      openDraftPanel()
+      break
+    case 'draftReroll':
+      if (draftState && draftState.rerolls > 0) {
+        draftState.rerolls--
+        draftState.options = drawThreeHeroes(draftState.options)
+        openDraftPanel()
+      }
+      break
+    case 'expToggleAll':
+      expPickAll = !expPickAll
+      openExpeditionPanel()
+      break
+    case 'draftPick': {
+      const heroId = +b
+      if (!draftState) break
+      if (draftState.context === 'expedition') {
+        draftState = null
+        expedition = new Expedition(heroId)
+        openExpeditionPanel()
+      } else if (draftState.context === 'pvp') {
+        draftState.lockedHero = heroId
+        if (netState.role === 'host') {
+          pvpDraft.hostHero = heroId
+          openDraftPanel()
+          tryStartPvpAfterDraft()
+        } else {
+          net.send({ type: 'draftPick', heroId })
+          openDraftPanel()
+        }
+      } else {
+        const count = draftState.count || 2
+        const scene = draftState.scene || 'peak'
+        const others = Records.characters.filter(c => c.power && c.id !== heroId).map(c => c.id)
+        for (let i = others.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1))
+          ;[others[i], others[j]] = [others[j], others[i]]
+        }
+        const ids = [heroId, ...others.slice(0, count - 1)]
+        draftState = null
+        game = new DuelV2({ count, ids, scene, mode: 'duel' })
+        battleAudio.stopCue(); commit()
+      }
+      break
+    }
     case 'pvpHost':
       netState = { active: true, role: 'host', mySeat: 0, roomCode: '生成中...', inviteUrl: '', status: '正在连接信令服务器...' }
       openPvpPanel()
@@ -925,9 +1047,8 @@ function act(key) {
           syncNav(); openPvpPanel()
         },
         onConnect: () => {
-          netState.status = '好友已加入！'
-          game = new DuelV2({ count: 2, scene: 'peak', mode: 'pvp' })
-          syncNav(); battleAudio.stopCue(); commit()
+          netState.status = '好友已加入！进入三选一选将...'
+          syncNav(); startPvpDraft()
         },
         onMessage: handlePeerMessage,
         onClose: () => {
@@ -970,8 +1091,7 @@ function act(key) {
       break
     case 'pvpRematch':
       if (netState.active && netState.role === 'host') {
-        game = new DuelV2({ count: 2, scene: 'peak', mode: 'pvp' })
-        battleAudio.stopCue(); commit()
+        startPvpDraft()
       }
       break
     case 'pvpLeave':
@@ -1149,8 +1269,8 @@ function openWelcomePanel() {
       </div>
       <div class="camp-box">
         <h3>⚔️ 自由对战（1v1 / 2v2）</h3>
-        <p>直接进入当前战局，拖动卡牌体验贝塞尔瞄准与元素连招！</p>
-        ${action('close', '立即开打', '', 'pill on')}
+        <p>随机三选一挑选英雄，拖动卡牌体验贝塞尔瞄准与元素连招！</p>
+        ${action('start', '🎲 三选一开战', '', 'brush')}
       </div>
     </div>`, true)
 }
