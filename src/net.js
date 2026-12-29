@@ -60,19 +60,25 @@ export function createNetSession() {
   let peer = null
   let conn = null
   let pingTimer = null
+  let lastPongAt = 0
 
   function stopPing() {
     clearInterval(pingTimer)
     pingTimer = null
   }
 
-  function startPing() {
+  function startPing(onPing) {
     stopPing()
-    pingTimer = setInterval(() => {
-      if (conn && conn.open) {
-        try { conn.send({ type: 'ping' }) } catch {}
+    lastPongAt = performance.now()
+    const sendOne = () => {
+      if (!conn || !conn.open) return
+      if (performance.now() - lastPongAt > 8500) {
+        onPing?.(-1) // 超时
       }
-    }, 5000)
+      try { conn.send({ type: 'ping', t: performance.now() }) } catch {}
+    }
+    sendOne()
+    pingTimer = setInterval(sendOne, 2500)
   }
 
   function close() {
@@ -91,7 +97,7 @@ export function createNetSession() {
     return false
   }
 
-  async function host({ onReady, onConnect, onMessage, onClose, onError, onWarn }) {
+  async function host({ onReady, onConnect, onMessage, onClose, onError, onWarn, onPing }) {
     close()
     try {
       const Peer = await loadPeerJS()
@@ -109,11 +115,19 @@ export function createNetSession() {
         if (conn && conn.open) { incoming.close(); return }
         conn = incoming
         conn.on('open', () => {
-          startPing()
+          startPing(onPing)
           onConnect?.()
         })
         conn.on('data', data => {
-          if (data?.type === 'ping') return
+          if (data?.type === 'ping') {
+            try { conn.send({ type: 'pong', t: data.t }) } catch {}
+            return
+          }
+          if (data?.type === 'pong') {
+            lastPongAt = performance.now()
+            onPing?.(Math.max(1, Math.round(lastPongAt - data.t)))
+            return
+          }
           onMessage?.(data)
         })
         conn.on('close', () => {
@@ -138,7 +152,7 @@ export function createNetSession() {
     }
   }
 
-  async function join(rawCode, { onConnect, onMessage, onClose, onError }) {
+  async function join(rawCode, { onConnect, onMessage, onClose, onError, onPing }) {
     close()
     const code = String(rawCode || '').trim().toUpperCase()
     if (!code) { onError?.(new Error('请输入房间号')); return }
@@ -151,11 +165,19 @@ export function createNetSession() {
       peer.on('open', () => {
         conn = peer.connect(PREFIX + code, { reliable: true })
         conn.on('open', () => {
-          startPing()
+          startPing(onPing)
           onConnect?.(code)
         })
         conn.on('data', data => {
-          if (data?.type === 'ping') return
+          if (data?.type === 'ping') {
+            try { conn.send({ type: 'pong', t: data.t }) } catch {}
+            return
+          }
+          if (data?.type === 'pong') {
+            lastPongAt = performance.now()
+            onPing?.(Math.max(1, Math.round(lastPongAt - data.t)))
+            return
+          }
           onMessage?.(data)
         })
         conn.on('close', () => {

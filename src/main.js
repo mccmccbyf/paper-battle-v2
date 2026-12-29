@@ -101,11 +101,28 @@ const battleEffects = createBattleEffects($('battleFx'), imageFor)
 const modal = $('modal')
 const net = createNetSession()
 
-let netState = { active: false, role: null, mySeat: 0, roomCode: '', inviteUrl: '', status: '未联机' }
+let netState = { active: false, role: null, mySeat: 0, roomCode: '', inviteUrl: '', status: '未联机', ping: null }
 const mySeat = () => netState.active ? netState.mySeat : 0
 const isMyTurn = () => game.active === mySeat()
 const isMyDecision = () => game.actor === mySeat()
 const displaySlot = side => (netState.active && game.players.length === 2) ? (side === mySeat() ? 0 : 1) : side
+
+function pingBadge() {
+  if (!netState.active || !net.isOpen()) return ''
+  const ms = netState.ping
+  if (ms == null) return ' · 测速中'
+  if (ms < 0) return ' · 🔴超时'
+  const dot = ms < 80 ? '🟢' : ms < 200 ? '🟡' : '🔴'
+  return ` · ${dot}${ms}ms`
+}
+
+function updatePingUI(ms) {
+  netState.ping = ms
+  const btn = $('nav')?.querySelector('[data-act="pvp"] span')
+  if (btn && netState.active) btn.textContent = '🌐 联机' + pingBadge()
+  const modalPing = $('pvpPingLive')
+  if (modalPing) modalPing.textContent = pingBadge().replace(/^ · /, '') || '测速中'
+}
 
 function syncToPeer(event = null) {
   if (netState.active && netState.role === 'host') {
@@ -324,7 +341,7 @@ function refreshAudio() { battleAudio.update(prefs, battleStage(game)) }
 function syncNav() {
   const enabled = prefs.music || prefs.sound
   $('nav').innerHTML =
-    action('pvp', netState.active ? `<span>🌐 联机中</span>` : `<span>🌐 联机对战</span>`, '', netState.active ? 'pill on' : 'pill') +
+    action('pvp', netState.active ? `<span>🌐 联机${pingBadge()}</span>` : `<span>🌐 联机对战</span>`, '', netState.active ? 'pill on' : 'pill') +
     action('expedition', '<span>🗺️ 纸上远征</span>', '', 'pill on') +
     action('setup', '<span>⚔️ 自由对战</span>', '', 'pill') +
     action('speed', `<span>⚡ ${prefs.speed}x</span>`, '', 'pill') +
@@ -895,7 +912,7 @@ function openPvpPanel(prefillRoom = '') {
   const hostWait = netState.active && netState.role === 'host' && !connected
   let body = ''
   if (connected) {
-    body = `<p style="color:#167a34;font-weight:700">🟢 已建立 WebRTC 点对点实时联机！房间号：<b>${netState.roomCode}</b>（你是${netState.role === 'host' ? '房主 · 先手' : '访客 · 后手'}）</p>
+    body = `<p style="color:#167a34;font-weight:700">🟢 已建立 WebRTC 点对点实时联机！房间号：<b>${netState.roomCode}</b>（你是${netState.role === 'host' ? '房主 · 先手' : '访客 · 后手'}） · 实时延迟：<b id="pvpPingLive">${pingBadge().replace(/^ · /, '') || '测速中'}</b></p>
       <div class="row center">
         ${netState.role === 'host' ? action('pvpRematch', '重新洗牌开战', '', 'brush') : ''}
         ${action('close', '返回对局', '', 'pill on')}
@@ -1090,6 +1107,7 @@ function act(key) {
           syncNav(); startPvpDraft()
         },
         onMessage: handlePeerMessage,
+        onPing: updatePingUI,
         onClose: () => {
           netState.status = '对方已断开连接（房间仍可重连，或点击取消等待）'
           syncNav(); openPvpPanel()
@@ -1115,6 +1133,7 @@ function act(key) {
           syncNav(); openPvpPanel()
         },
         onMessage: handlePeerMessage,
+        onPing: updatePingUI,
         onClose: () => {
           netState.status = '与房主断开连接'
           netState.active = false; syncNav(); openPvpPanel()
