@@ -1,0 +1,228 @@
+/* 纸上风云 · 电子觉醒 V2.0 数据与规则定义 */
+
+export const Records = (() => {
+  const roles = '剑圣 攻防达人 噬魂魔 宇宙大帝 科学家 忍者 黑衣人 太极宗师 幽冥王 狩猎者 雷神 大脚怪 金刚神 蝎怪 圣人 亡命之徒 统治者 魔术师 自由者 时间老人 魔王 流浪汉 魔神 星巡者 屠夫 药剂师 复仇者 模仿者 龙炎王 巨人 原始人 僵尸 外星人 狱行者 小偷'.split(' ')
+  const known = {
+    3:  { power:'drain',   home:'abyss',  hp:16, skill:'攻击造成伤害时，回复相当于 50% 伤害的生命（保留小数）。', archetype:'吸血消耗' },
+    5:  { power:'craft',   home:'stage',  hp:16, skill:'每 2 回合可现场制造并穿戴一件装备（0费），机械超频核心。', archetype:'机械超频' },
+    9:  { power:'hide',    home:'ghost',  hp:15, skill:'每 3 回合可隐身至下次摸牌；隐身状态下打出暗置牌免费，暴击率 +25%。', archetype:'潜行暗算' },
+    13: { power:'guard',   home:'gate',   hp:22, skill:'未受击时下回合护盾刷新至 3.0；护盾受击反伤 1.5 且 25% 概率偏斜减伤。', archetype:'铁壁反甲' },
+    15: { power:'counter', home:'peak',   hp:16, skill:'受到攻击时可用手中攻击牌按牌面抵消，无次数上限。', archetype:'以攻代守' },
+    19: { power:'free',    home:'sea',    hp:16, skill:'本方空间攻击 ×1.25，敌方空间 ×1.12；切换空间回复 1 点墨力。', archetype:'领域掌控' },
+    20: { power:'choose',  home:'orbit',  hp:16, skill:'摸牌阶段看 4 选 2；每 3 回合首张牌 0 费。', archetype:'时空滤牌' },
+    23: { power:'force',   home:'abyss',  hp:16, bonus:0.8, skill:'每次攻击基础 +0.8 伤；火/爆牌伤害额外 ×1.2。', archetype:'暴力输出' },
+    24: { power:'boost',   home:'orbit',  hp:15, skill:'回合开始可选「伤害×1.6」「回血×1.8」或「+2墨力」。', archetype:'星轨爆发' },
+    25: { power:'bleed',   home:'snow',   hp:18, skill:'冷兵器命中附加 3 回合流血（每回合 1.2 伤）；攻击流血目标暴击率 +25%。', archetype:'冷兵流血' },
+    33: { power:'alien',   home:'orbit',  hp:16, skill:'受到冷兵器与生物攻击时伤害 ×0.45；电系牌必定触发感电。', archetype:'星际抗性' },
+    34: { power:'seal',    home:'night',  hp:16, skill:'每 2 回合可封印敌方一类牌（攻击/回血/装备）1 回合。', archetype:'狱印封锁' },
+    35: { power:'steal',   home:'night',  hp:15, skill:'每 3 回合偷取敌方 1 张手牌并摸 1 张；收下敌方弃牌。', archetype:'妙手空空' }
+  }
+  const characters = roles.map((name, i) => ({
+    id: i + 1, name, hp: known[i + 1] ? known[i + 1].hp : null,
+    skill: null, uncertain: [7, 10, 14, 29].includes(i + 1), ...known[i + 1]
+  }))
+
+  const groups = [
+    ['武器','间谍卫星 火炎剑 利剑 长矛 宇宙之刃 祭品 迫击炮筒 机械臂 CPU 囚笼 医疗队 猎犬 轰炸机 强力磁铁'],
+    ['效果','烟雾弹 酸雨 青霉素 蝗灾 细菌 再摸两张 麻醉剂 梦游'],
+    ['防御','水盔甲 守卫 绝对防御 水屏障 骆驼 护盾 电屏障 坦克 护卫舰 碉堡 万年龟壳'],
+    ['补血','鸡 菠萝 香槟酒 巧克力 草莓 烤鸭 兰姆糕 枸杞 卷心菜'],
+    ['特殊','空间转换 空间转换 飞船 飞船 祭品 模仿术 医疗箱 急救箱 科技卡 彗星一现'],
+    ['攻击','菜刀 鳄鱼 无法抵挡 锯刀 鲸鱼 藤鞭 铁锤 行星撞地球 黑猩猩 火棒 暴风雨 食人鱼 刺刀 龙卷风 潘多拉魔盒 恒星大爆炸 仙人掌 流星锤 雷电 狼牙棒'],
+    ['攻击','高爆破原子弹 地毯式轰炸 元气弹 炸弹 喷火枪 穿甲弹 光线 高射机枪 燃烧弹 火箭炮 加农炮 水雷 电磁炮 手枪 排炮 火铳 重型机关枪 榴霰弹 步枪 洲际导弹 拦截导弹 手榴弹'],
+    ['攻击','毛毛虫 老鼠夹 斧头']
+  ]
+  const cards = groups.flatMap(([type, list], group) => list.split(' ').map(name => ({ name, type, group }))).map((c, i) => ({ ...c, id: i + 1 }))
+  return {
+    cards, characters, identities: ['歹徒','平民','医生','警察'],
+    extras: '小刀 手枪 防弹衣 斧头 护盾 石块 火棒 手榴弹 木棍 火药包 全面防御 菜刀 优惠券 麻醉剂'.split(' ')
+  }
+})()
+
+// 10 大空间：每个空间拥有独特的电子化战场法则
+export const Realms = [
+  { key:'peak',   name:'云海问剑', owner:1,    tint:'#ffe9ac', law:'剑意凌霄', lawDesc:'冷兵器伤害 +2，且对护盾造成双倍破盾伤害。' },
+  { key:'abyss',  name:'焚天炼狱', owner:23,   tint:'#ff713d', law:'焦土灼烧', lawDesc:'火/爆系牌伤害 +2；每轮结束全体角色受到 1 点灼烧。' },
+  { key:'forest', name:'百草灵谷', owner:26,   tint:'#94f68d', law:'灵泉润泽', lawDesc:'所有回血效果 +1，溢出治疗自动转化为临时护盾。' },
+  { key:'orbit',  name:'星河时轮', owner:20,   tint:'#b199ff', law:'星轨加速', lawDesc:'每回合首张「效果」或「特殊」牌墨力消耗 -1。' },
+  { key:'sea',    name:'怒海惊涛', owner:null, tint:'#6bdbff', law:'潮汐共振', lawDesc:'水/电系伤害 +1；所有屏障类防具抵挡次数 +1。' },
+  { key:'gate',   name:'金狮天门', owner:13,   tint:'#eec370', law:'金钟护体', lawDesc:'每回合开始当前行动者获 1 点护盾；穿防攻击伤害 -1。' },
+  { key:'night',  name:'血月影城', owner:6,    tint:'#fe604e', law:'暗影杀机', lawDesc:'暗置盖牌被触发时，额外对敌人造成 2 点伤害并摸 1 张牌。' },
+  { key:'ghost',  name:'幽冥渡口', owner:9,    tint:'#57ffe1', law:'燃魂渡灵', lawDesc:'每次「燃纸」或弃牌时，随机对一名敌人造成 2 点灵伤。' },
+  { key:'snow',   name:'霜原雪岭', owner:12,   tint:'#99dcff', law:'寒霜反刺', lawDesc:'生物牌命中附加 2 回合流血；冷兵器命中附加「易伤」。' },
+  { key:'stage',  name:'幻梦剧场', owner:18,   tint:'#ffab64', law:'戏法连演', lawDesc:'模仿术/科技卡 0 费；每回合首次打出 0 费牌额外摸 1 张。' }
+]
+
+export const Demo = (() => {
+  const art = (
+    '狼牙棒 行星撞地球 火炎剑 水屏障 草莓 雷电 菜刀 烤鸭 斧头 毛毛虫 再摸两张 护盾 长矛 铁锤 菠萝 龙卷风 空间转换 CPU 迫击炮筒 梦游 模仿术 飞船 医疗箱 急救箱 科技卡 强力磁铁 囚笼 宇宙之刃 ' +
+    '间谍卫星 利剑 祭品 机械臂 医疗队 猎犬 轰炸机 烟雾弹 酸雨 青霉素 蝗灾 细菌 麻醉剂 水盔甲 守卫 绝对防御 骆驼 电子屏障 坦克 护卫舰 碉堡 万年龟壳 鸡 香槟酒 巧克力 兰姆糕 枸杞 卷心菜 彗星一现 鳄鱼 ' +
+    '无法抵挡一击 锯刀 鲸鱼 藤鞭 黑猩猩 火棒 暴风雨 食人鱼 刺刀 潘多拉魔盒 恒星大爆炸 仙人掌 流星锤 高爆破原子弹 地毯式轰炸 元气弹 炸弹 喷火枪 穿甲弹 光线 高射机枪 燃烧弹 火箭炮 加农炮 水雷 电磁炮 手枪 排炮 火铳 重型机关枪 榴霰弹 步枪 洲际导弹 拦截导弹 手榴弹 老鼠夹'
+  ).split(' ')
+
+  const cards = {}
+  function add(names, type, kind, desc, info = {}) {
+    for (const name of names.split(' ')) {
+      const copies = ['空间转换','飞船'].includes(name) ? 2 : 1
+      cards[name] = { name, type, kind, desc, copies, cost: 1, tags: [], art: art.indexOf(name), ...info }
+    }
+  }
+
+  const cold = '菜刀 锯刀 藤鞭 铁锤 火棒 刺刀 流星锤 狼牙棒 斧头 老鼠夹'.split(' ')
+  const beasts = '毛毛虫 鳄鱼 鲸鱼 黑猩猩 食人鱼 仙人掌 猎犬'.split(' ')
+  const fireSet = new Set(['火棒','喷火枪','燃烧弹','火炎剑','恒星大爆炸'])
+  const blastSet = new Set(['手榴弹','炸弹','火箭炮','加农炮','排炮','地毯式轰炸','轰炸机','高爆破原子弹','洲际导弹','行星撞地球'])
+  const waterSet = new Set(['暴风雨','水雷','鲸鱼','食人鱼','水屏障','水盔甲'])
+  const elecSet = new Set(['雷电','电磁炮','光线','电子屏障'])
+
+  const attacks = [
+    '毛毛虫 老鼠夹 菜刀 藤鞭 火棒 食人鱼 仙人掌 手枪 火铳',
+    '刺刀 锯刀 铁锤 猎犬 鳄鱼 光线 步枪 穿甲弹 手榴弹 高射机枪 燃烧弹',
+    '狼牙棒 斧头 流星锤 黑猩猩 暴风雨 喷火枪 炸弹 水雷 榴霰弹 重型机关枪',
+    '雷电 鲸鱼 火箭炮 加农炮 排炮 地毯式轰炸 轰炸机',
+    '龙卷风 电磁炮 元气弹',
+    '行星撞地球 高爆破原子弹',
+    '洲际导弹',
+    '恒星大爆炸'
+  ]
+
+  for (const [i, list] of attacks.entries()) {
+    const val = i + 1
+    for (const name of list.split(' ')) {
+      const family = cold.includes(name) ? '冷兵器' : beasts.includes(name) ? '生物' : '远程'
+      const tags = []
+      if (family === '冷兵器') tags.push('冷')
+      if (family === '生物') tags.push('兽')
+      if (fireSet.has(name)) tags.push('火')
+      if (blastSet.has(name)) tags.push('爆')
+      if (waterSet.has(name)) tags.push('水')
+      if (elecSet.has(name)) tags.push('电')
+      const charge = val >= 6
+      const cost = val <= 1 ? 0 : val <= 2 ? 1 : val <= 4 ? 2 : 3
+      const extra = {}
+      let desc = '伤害 ' + val
+      if (name === '毛毛虫') { extra.perk = 'swarm'; desc = '伤害 1 · 兽潮连击' }
+      else if (name === '菜刀') { extra.perk = 'draw1'; desc = '伤害 1 · 摸1牌' }
+      else if (name === '老鼠夹') { extra.perk = 'vuln'; extra.trap = true; desc = '伤害 1 · 易伤/暗置' }
+      else if (name === '手枪' || name === '火铳') { extra.perk = 'ap1'; desc = '伤害 1 · 破盾+1' }
+      else if (name === '藤鞭' || name === '仙人掌') { extra.perk = 'bleed1'; desc = '伤害 1 · 流血' }
+      else if (name === '穿甲弹') { extra.pierce = true; desc = '穿防 2' }
+      else if (charge) { tags.push('核'); desc = '蓄力核爆 ' + (val + 1) }
+
+      add(name, '攻击', 'hit', desc, { value: charge ? val + 1 : val, cost, family, tags, harm: true, charge, ...extra })
+    }
+  }
+
+  // 复活手稿划掉的传奇神卡：拦截导弹！
+  add('拦截导弹', '特殊', 'intercept', '暗置拦截/反伤3', {
+    cost: 1, tags: ['械'], trap: true,
+    detail: '强烈推荐暗置盖牌！敌方打出远程或蓄力大招时自动拦截并反弹 3 点伤害。直接打出可摧毁敌方蓄力中的大招。'
+  })
+
+  add('无法抵挡一击', '攻击', 'pierce', '穿防 3', { value: 3, cost: 2, harm: true, family: '特殊', tags: ['冷'] })
+  add('潘多拉魔盒', '攻击', 'box', '随机 ±4', { value: 4, cost: 1, harm: true, family: '特殊', detail: '选自己或敌人，各半概率直接扣 4 血或回 4 血。' })
+
+  for (const [names, value, cost] of [
+    ['草莓 卷心菜', 2, 0],
+    ['菠萝 巧克力 枸杞', 3, 1],
+    ['鸡 香槟酒', 4, 2],
+    ['烤鸭 兰姆糕', 5, 2]
+  ]) add(names, '补血', 'food', '回血 ' + value, { value, cost })
+
+  for (const [names, value, cost] of [
+    ['守卫 骆驼', 2, 0],
+    ['护盾 水盔甲 碉堡', 3, 1],
+    ['坦克 护卫舰', 4, 2],
+    ['万年龟壳', 5, 2],
+    ['绝对防御', 8, 3]
+  ]) {
+    for (const name of names.split(' ')) {
+      const tags = name === '水盔甲' ? ['水'] : ['械']
+      add(name, '防御', 'armor', '耐久 ' + value, { value, cost, slot: 'shield', tags })
+    }
+  }
+
+  add('水屏障', '防御', 'barrier', '抵3×3 · 可暗置', { value: 3, cost: 1, slot: 'shield', trap: true, tags: ['水'], detail: '抵挡 3 次攻击（每次最多抵 3 点），也可暗置盖牌在受击时自动展开！' })
+  add('电子屏障', '防御', 'barrier', '抵3×3 · 感电反击', { value: 3, cost: 1, slot: 'shield', trap: true, tags: ['电','械'], detail: '抵挡 3 次攻击，受击时给攻击者附加「湿润/感电」压力，可暗置盖牌。' })
+
+  add('长矛 利剑', '武器', 'weapon', '攻击 +1', { slot: 'weapon', value: 1, cost: 1, tags: ['冷'] })
+  add('火炎剑', '武器', 'weapon', '攻击 +2 · 附火', { slot: 'weapon', value: 2, cost: 2, tags: ['冷','火'] })
+  add('宇宙之刃', '武器', 'weapon', '攻击 +3', { slot: 'weapon', value: 3, cost: 3, tags: ['冷'] })
+  add('CPU', '武器', 'double', '首攻-1费+2伤 · 机械', { slot: 'double', cost: 2, tags: ['械'], detail: '每回合你打出的第一张攻击牌墨力消耗 -1 且伤害 +2。与其他机械件凑齐 2 件触发【超频：每回合+1墨力】。' })
+  add('迫击炮筒', '武器', 'mortar', '攻击穿防 · 机械', { slot: 'mortar', cost: 2, tags: ['械','爆'], detail: '你的攻击无视防具护盾。计入【机械超频】。' })
+  add('机械臂', '武器', 'arm', '双持武器 · 机械', { slot: 'arm', cost: 1, tags: ['械'], detail: '可同时装备两件加攻武器。计入【机械超频】。' })
+  add('强力磁铁', '武器', 'magnet', '持续吸附 · 机械', { slot: 'magnet', cost: 3, tags: ['械','电'], detail: '吸走敌方装备。双磁铁相遇全场装备洗回牌堆。计入【机械超频】。' })
+  add('青霉素', '武器', 'regen', '每回合 +1 血', { slot: 'regen', cost: 1, tags: ['药'], detail: '每个自己的回合开始回复 1 血。' })
+
+  add('再摸两张', '效果', 'draw', '摸 2 张', { value: 2, cost: 1 })
+  add('烟雾弹', '效果', 'smoke', '掩护 · 可暗置', { cost: 1, trap: true, detail: '保护本方一人免受攻击、祭品与酸雨；也可暗置盖牌，敌方攻击时自动闪避！' })
+  add('酸雨', '效果', 'acid', '清敌装备 · 附湿润', { cost: 2, tags: ['水','毒'], detail: '冲走敌方全部装备，并给敌方附加「湿润」标记（配合电系触发感电！）。' })
+  add('梦游', '效果', 'sleep', '跳过回合', { cost: 2, detail: '目标下回合跳过摸牌与行动，并打断其正在蓄力的大招！' })
+  add('麻醉剂', '效果', 'sleep', '跳过/暗置打断', { cost: 2, trap: true, detail: '目标下回合跳过行动；暗置盖牌时，敌方出招瞬间将其催眠！' })
+  add('细菌 蝗灾', '效果', 'dot', '扣 1 × 3 · 毒', { harm: true, cost: 1, tags: ['毒','兽'], detail: '敌人接下来 3 回合各扣 1 血，若目标易伤则额外扣 1 血。' })
+  add('囚笼', '效果', 'cage', '囚禁 3 点', { value: 3, cost: 1, tags: ['械'], detail: '敌人必须先打破 3 点囚笼才能攻击别人。' })
+
+  add('祭品', '特殊', 'sacrifice', '全场 −3', { harm: true, cost: 2, tags: ['爆'] })
+  add('医疗队', '特殊', 'medics', '全场回满', { cost: 2, detail: '全场所有角色回满生命，可救援。' })
+  add('飞船 空间转换', '特殊', 'realm', '切换空间法则', { cost: 1, detail: '切换至本方空间激活专属「空间法则」+ 队伍攻击 +1，或回到中立场地。' })
+  add('模仿术', '特殊', 'copy', '模仿已出牌', { cost: 1, detail: '复制本局已打出过的任意牌效。' })
+  add('科技卡', '特殊', 'wild', '化作任意牌', { cost: 2, tags: ['械'], detail: '化作全图鉴任意一张牌并立即生效！' })
+  add('医疗箱 急救箱', '特殊', 'full', '本方回满', { cost: 2, detail: '为本方一名角色恢复全部生命，可救援。' })
+  add('彗星一现', '特殊', 'blank', '0费 · 摸1牌+1墨', { cost: 0, detail: '电子觉醒彩蛋卡：不再是白板！打出后立即摸 1 张牌并回复 1 点墨力。' })
+
+  return { cards, realms: Realms, draw: 3, start: 4, limit: 8, attacks: 1, baseAP: 3 }
+})()
+
+// 12 种电子化遗物（肉鸽远征模式专属，源自手稿未出场角色与额外记录）
+export const Relics = [
+  { id:'coupon',   name:'手稿优惠券', icon:'🎟️', desc:'每回合你打出的第一张牌墨力消耗 -1。' },
+  { id:'powder',   name:'火药包',     icon:'🧨', desc:'所有火系、爆系卡牌伤害 +2。' },
+  { id:'vest',     name:'防弹衣',     icon:'🦺', desc:'每场战斗开局自动获得 4 点护盾。' },
+  { id:'redpen',   name:'批注红笔',   icon:'✒️', desc:'每回合基础墨力上限 +1。' },
+  { id:'sword',    name:'剑圣残页',   icon:'⚔️', desc:'所有冷兵器攻击伤害 +2。' },
+  { id:'gourd',    name:'药剂师葫芦', icon:'🧪', desc:'所有回血效果额外 +2。' },
+  { id:'ninjasmk', name:'忍者烟玉',   icon:'💨', desc:'每场战斗开局自动在场上暗置一张「烟雾弹」。' },
+  { id:'tophat',   name:'魔术师礼帽', icon:'🎩', desc:'每回合首次「燃纸」额外摸 1 张牌。' },
+  { id:'mjolnir',  name:'雷神徽章',   icon:'⚡', desc:'所有电系牌必定触发「感电」（无视护盾 +3 伤）。' },
+  { id:'souljar',  name:'噬魂吊坠',   icon:'🔮', desc:'每次击败敌人回复 4 点生命并 +2 墨力。' },
+  { id:'cosmos',   name:'宇宙核心',   icon:'☄️', desc:'你的蓄力核弹无需等待，当回合直接砸落！' },
+  { id:'ironclad', name:'全面防御图', icon:'🛡️', desc:'每回合结束若还有未用完的墨力，每 1 点转化为 2 点护盾。' }
+]
+
+// 红笔批注（肉鸽营地改造单张卡牌）
+export const RedPenUpgrades = [
+  { id:'sharp',  label:'红笔·开光', tag:'+2伤', desc:'该牌伤害 +2' },
+  { id:'light',  label:'红笔·轻盈', tag:'-1费', desc:'该牌墨力消耗 -1（最低 0）' },
+  { id:'cycle',  label:'红笔·连发', tag:'摸1牌', desc:'打出后额外摸 1 张牌' },
+  { id:'venom',  label:'红笔·淬毒', tag:'流血', desc:'命中附加 3 回合流血' },
+  { id:'shock',  label:'红笔·感电', tag:'附电', desc:'赋予电属性，可触发水电感电' },
+  { id:'charge', label:'红笔·聚墨', tag:'+1墨', desc:'打出后回复 1 点墨力' }
+]
+
+// 肉鸽远征 Boss 配置
+export const BossConfigs = {
+  1:  { name:'剑圣 · 无双', id:1,  hp:34, power:'bleed',  home:'peak',  bonus:1, desc:'剑气纵横，冷兵器附带流血，半血后开启【云海问剑】领域！' },
+  6:  { name:'影忍 · 绯影', id:6,  hp:32, power:'hide',   home:'night', bonus:1, desc:'擅长暗置陷阱与隐身偷袭，半血后切换【血月影城】！' },
+  23: { name:'灭世魔王',    id:23, hp:42, power:'force',  home:'abyss', bonus:2, desc:'最终首领！高额攻击加成，半血狂暴进入【焚天炼狱】并蓄力天降核爆！' }
+}
+
+// 角色起手精简牌组（肉鸽远征初始 10 张牌）
+export function starterDeckFor(heroId) {
+  const base = ['菜刀', '菜刀', '手枪', '草莓', '护盾', '空间转换', '烟雾弹']
+  const map = {
+    3:  ['火棒', '狼牙棒', '烤鸭'],
+    5:  ['机械臂', 'CPU', '迫击炮筒'],
+    9:  ['老鼠夹', '麻醉剂', '拦截导弹'],
+    13: ['水屏障', '万年龟壳', '铁锤'],
+    15: ['刺刀', '斧头', '雷电'],
+    19: ['飞船', '暴风雨', '雷电'],
+    20: ['再摸两张', '模仿术', '电磁炮'],
+    23: ['喷火枪', '燃烧弹', '炸弹'],
+    24: ['光线', '电磁炮', '水雷'],
+    25: ['锯刀', '斧头', '狼牙棒'],
+    33: ['电子屏障', '光线', '雷电'],
+    34: ['囚笼', '酸雨', '细菌'],
+    35: ['老鼠夹', '毛毛虫', '再摸两张']
+  }
+  return [...base, ...(map[heroId] || ['铁锤', '雷电', '酸雨'])]
+}

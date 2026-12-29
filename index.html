@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>纸上风云 · 电子觉醒 V2.0</title>
+<link rel="stylesheet" href="styles/base.css">
+<link rel="stylesheet" href="styles/v2.css">
+</head>
+<body>
+<main id="table">
+  <div id="land" aria-hidden="true"></div><div id="dust" aria-hidden="true"></div>
+  <header>
+    <div class="brand">
+      <img src="assets/ui/brand.webp" alt="纸上风云">
+      <span>贰零<br>壹贰</span>
+      <em class="v2-badge">V2.0</em>
+    </div>
+    <div class="mapTitle">
+      <button id="location" data-act="map" aria-label="空间法则与战场预览"></button>
+      <small id="advantage"></small>
+    </div>
+    <nav id="nav" aria-label="对局菜单"></nav>
+  </header>
+  <div id="expBar" hidden></div>
+  <section class="arena" aria-label="对战区">
+    <article id="p0" class="fighter left"></article>
+    <article id="p1" class="fighter right"></article>
+    <article id="p2" class="fighter left"></article>
+    <article id="p3" class="fighter right"></article>
+    <canvas id="battleFx" aria-hidden="true"></canvas>
+    <div id="round"></div><div id="middle"></div>
+  </section>
+  <section class="desk" aria-label="手牌区">
+    <div id="handCount" class="ornament"></div>
+    <div id="stock"></div>
+    <div id="hand"></div>
+    <div id="commands"></div>
+  </section>
+</main>
+<div id="dragLayer" hidden aria-hidden="true">
+  <div id="dropCenter" class="drop-zone center-zone" hidden><span>✨ 松手释放卡牌</span></div>
+  <div id="dropTrap" class="drop-zone trap-zone" hidden><b>🎴 暗置盖牌</b><small>拖至此处埋伏反制</small></div>
+  <div id="dropBurn" class="drop-zone burn-zone" hidden><b>🔥 燃纸</b><small>+1 墨力 · +1 护盾</small></div>
+  <div id="dragGhost"></div>
+  <svg id="bezierSvg"></svg>
+  <div id="aimTip" hidden></div>
+</div>
+<div class="visually-hidden" role="status" id="reader"></div>
+<dialog id="modal"></dialog>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
