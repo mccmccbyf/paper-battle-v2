@@ -1,5 +1,52 @@
 /* 纸上风云 V2.0 电子化策略与肉鸽扩展样式 */
 
+/* 顶部栏三栏弹性布局，彻底杜绝标题遮挡导航按钮 */
+header {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 12px !important;
+  padding: 6px 18px !important;
+}
+.brand { flex: 0 0 auto; }
+.mapTitle {
+  position: relative !important;
+  left: auto !important;
+  transform: none !important;
+  top: auto !important;
+  flex: 0 1 auto !important;
+  min-width: 0 !important;
+  max-width: 280px !important;
+  padding: 2px 18px 8px !important;
+}
+#location {
+  font-size: clamp(13px, 1.1vw, 17px) !important;
+  padding: 3px 0 !important;
+  white-space: nowrap;
+}
+nav {
+  flex: 0 1 auto;
+  display: flex !important;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px !important;
+  font-size: clamp(12px, 0.95vw, 15px) !important;
+}
+nav button.pill {
+  padding: 5px 10px !important;
+  font-size: 13px !important;
+  white-space: nowrap;
+  border-radius: 999px;
+  background: rgba(24, 16, 10, 0.72);
+  border: 1px solid rgba(255, 224, 150, 0.45);
+  color: #fff2d4;
+}
+nav button.pill.on {
+  background: linear-gradient(135deg, #a3281d, #d15326);
+  border-color: #ffd982;
+  color: #fff9e8;
+}
+
 .v2-badge {
   display: inline-block;
   font-size: 11px;
@@ -16,10 +63,10 @@
 
 #advantage {
   display: block;
-  font-size: 12px;
+  font-size: 11px;
   color: #ffe9b5;
   text-shadow: 0 1px 3px rgba(0,0,0,.75);
-  max-width: 340px;
+  max-width: 240px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -161,11 +208,11 @@
   transform: scale(1.06);
 }
 
-/* 卡面费用徽章与红笔批注 */
+/* 卡面费用徽章（右上角，彻底避开左上角类型丝带）与红笔批注 */
 .card .cost-badge {
   position: absolute;
-  top: 4px;
-  left: 4px;
+  top: 3px;
+  right: 3px;
   z-index: 4;
   width: 22px;
   height: 22px;
@@ -184,8 +231,8 @@
 
 .card .redpen-stamp {
   position: absolute;
-  top: 28px;
-  left: 4px;
+  bottom: 26px;
+  right: 4px;
   z-index: 4;
   font-size: 10px;
   font-weight: 800;
@@ -194,16 +241,16 @@
   background: rgba(185, 28, 28, 0.92);
   color: #fff6e0;
   border: 1px solid #ffb4a2;
-  transform: rotate(-6deg);
+  transform: rotate(-4deg);
 }
 
 .card .elem-tags {
   position: absolute;
-  top: 28px;
-  right: 4px;
+  bottom: 26px;
+  left: 4px;
   z-index: 4;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   gap: 2px;
 }
 .card .elem-dot {

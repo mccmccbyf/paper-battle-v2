@@ -70,12 +70,13 @@ function standee(id) {
 }
 function figure(id, right = false) {
   const reversed = [23, 18].includes(id) !== right
-  return `<img class="figure${reversed ? ' flip' : ''}" data-figure="${id}" draggable="false" alt="${Records.characters[id - 1]?.name || ''}">`
+  const fallback = imageFor(artLabel(id, 0))
+  return `<img class="figure${reversed ? ' flip' : ''}" data-figure="${id}" src="${fallback}" draggable="false" alt="${Records.characters[id - 1]?.name || ''}">`
 }
 function mountFigures(parent) {
   for (const node of parent.querySelectorAll('[data-figure]')) {
     const id = Number(node.dataset.figure)
-    standee(id).then(url => { if (node.isConnected) node.src = url })
+    standee(id).then(url => { if (node.isConnected && url) node.src = url })
   }
 }
 
@@ -1057,12 +1058,37 @@ document.addEventListener('keydown', e => {
   }
 })
 
+function openWelcomePanel() {
+  mode = 'welcome'
+  panel('纸上风云 · 电子觉醒 V2.0', `
+    <p style="text-align:center;margin-bottom:12px">已全面重构为电子化策略卡牌：<b>贝塞尔曲线拖动释放</b> · <b>墨力无限连攻</b> · <b>概率暴击与小数乘区</b> · <b>十大空间法则</b></p>
+    <div class="camp-choices">
+      <div class="camp-box">
+        <h3>🗺️ 纸上远征（肉鸽爬塔）</h3>
+        <p>10 张专属构筑牌库 + 遗物 + 红笔改卡 + 二阶段狂暴首领战！</p>
+        ${action('expedition', '开启远征', '', 'brush')}
+      </div>
+      <div class="camp-box">
+        <h3>🌐 好友实时联机</h3>
+        <p>生成房间号与邀请链接，WebRTC 点对点直连 1v1 对战！</p>
+        ${action('pvp', '创建 / 加入房间', '', 'brush')}
+      </div>
+      <div class="camp-box">
+        <h3>⚔️ 自由对战（1v1 / 2v2）</h3>
+        <p>直接进入当前战局，拖动卡牌体验贝塞尔瞄准与元素连招！</p>
+        ${action('close', '立即开打', '', 'pill on')}
+      </div>
+    </div>`, true)
+}
+
 syncNav()
 advance(null, true)
 
-// 如果链接自带 ?room=PBxxxx，自动弹出联机加入并尝试直连
+// 如果链接自带 ?room=PBxxxx，自动弹出联机加入并尝试直连；否则展示模式选择欢迎页
 const inviteRoom = new URLSearchParams(window.location.search).get('room')
 if (inviteRoom) {
   openPvpPanel(inviteRoom)
   act('pvpJoin:' + inviteRoom)
+} else {
+  openWelcomePanel()
 }
