@@ -1057,8 +1057,12 @@ function act(key) {
         },
         onMessage: handlePeerMessage,
         onClose: () => {
-          netState.status = '对方已断开连接'
-          netState.active = false; syncNav(); openPvpPanel()
+          netState.status = '对方已断开连接（房间仍可重连，或点击取消等待）'
+          syncNav(); openPvpPanel()
+        },
+        onWarn: msg => {
+          netState.status = '⚠️ ' + msg
+          openPvpPanel()
         },
         onError: err => {
           netState.status = '联机出错：' + (err?.message || err)
