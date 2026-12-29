@@ -121,15 +121,32 @@ function sendGuestAction(payload) {
   return false
 }
 
+let draftRetryTimer = null
+function stopDraftRetry() {
+  clearInterval(draftRetryTimer)
+  draftRetryTimer = null
+}
+
 function handlePeerMessage(msg) {
   if (!msg || typeof msg !== 'object') return
   if (netState.role === 'guest' && msg.type === 'draft') {
+    stopDraftRetry()
     draftState = { context: 'pvp', options: msg.options, rerolls: 0, scene: msg.scene, lockedHero: null }
     openDraftPanel()
   } else if (netState.role === 'host' && msg.type === 'draftPick') {
     pvpDraft.guestHero = msg.heroId
-    tryStartPvpAfterDraft()
+    if (game.mode === 'pvp' && !draftState) {
+      // 已经开局但访客可能漏掉了初始 state，立刻补发一次！
+      syncToPeer(null)
+    } else {
+      tryStartPvpAfterDraft()
+    }
+  } else if (netState.role === 'host' && msg.type === 'needSync') {
+    if (draftState) net.send({ type: 'draft', options: pvpDraft.guestOpts || drawThreeHeroes(), scene: pvpDraft.scene })
+    else syncToPeer(null)
   } else if (netState.role === 'guest' && msg.type === 'state') {
+    stopDraftRetry()
+    draftState = null
     game = DuelV2.restore(msg.state)
     if (modal.open && ['pvp', 'draft', 'choices', 'target', 'proxy', 'skill'].includes(mode)) {
       modal.close(); mode = ''
@@ -169,10 +186,11 @@ function drawThreeHeroes(exclude = []) {
 }
 
 function startPvpDraft() {
+  stopDraftRetry()
   const scene = Realms[Math.floor(Math.random() * Realms.length)].key
   const hostOpts = drawThreeHeroes()
   const guestOpts = drawThreeHeroes(hostOpts)
-  pvpDraft = { hostHero: null, guestHero: null, scene }
+  pvpDraft = { hostHero: null, guestHero: null, guestOpts, scene }
   draftState = { context: 'pvp', options: hostOpts, rerolls: 0, scene, lockedHero: null }
   net.send({ type: 'draft', options: guestOpts, scene })
   openDraftPanel()
@@ -180,9 +198,12 @@ function startPvpDraft() {
 
 function tryStartPvpAfterDraft() {
   if (netState.role !== 'host' || !pvpDraft.hostHero || !pvpDraft.guestHero) return
+  stopDraftRetry()
   game = new DuelV2({ count: 2, ids: [pvpDraft.hostHero, pvpDraft.guestHero], scene: pvpDraft.scene, mode: 'pvp' })
   draftState = null
   syncNav(); battleAudio.stopCue(); commit()
+  // 500ms 后再补发一次初始状态防止弱网/代理丢首包
+  setTimeout(() => syncToPeer(null), 500)
 }
 
 function openDraftPanel() {
@@ -195,7 +216,14 @@ function openDraftPanel() {
 
   if (draftState.lockedHero) {
     const picked = Records.characters[draftState.lockedHero - 1]
-    panel(title, `<div class="camp-box" style="margin:14px 0"><h3>✅ 已锁定：${picked.name}</h3><p style="min-height:0">⏳ 正在等待联机对手选择英雄，选完即刻开战...</p></div>`, true, true)
+    panel(title, `<div class="camp-box" style="margin:14px 0">
+      <h3>✅ 已锁定：${picked.name}</h3>
+      <p style="min-height:0">⏳ 正在等待联机对手选择英雄，选完即刻开战...</p>
+      <div class="row center" style="margin-top:12px">
+        ${action('pvpResync', '🔄 重新同步状态', '', 'pill')}
+        ${action('pvpLeave', '退出联机', '', 'pill')}
+      </div>
+    </div>`, true, true)
     return
   }
 
@@ -1026,6 +1054,12 @@ function act(key) {
           tryStartPvpAfterDraft()
         } else {
           net.send({ type: 'draftPick', heroId })
+          stopDraftRetry()
+          draftRetryTimer = setInterval(() => {
+            if (draftState?.lockedHero && netState.active && netState.role === 'guest') {
+              net.send({ type: 'draftPick', heroId: draftState.lockedHero })
+            } else stopDraftRetry()
+          }, 1500)
           openDraftPanel()
         }
       } else {
@@ -1103,7 +1137,19 @@ function act(key) {
         startPvpDraft()
       }
       break
+    case 'pvpResync':
+      if (netState.active) {
+        if (netState.role === 'guest') {
+          if (draftState?.lockedHero) net.send({ type: 'draftPick', heroId: draftState.lockedHero })
+          else net.send({ type: 'needSync' })
+        } else if (netState.role === 'host') {
+          if (draftState && pvpDraft.hostHero && pvpDraft.guestHero) tryStartPvpAfterDraft()
+          else if (!draftState) syncToPeer(null)
+        }
+      }
+      break
     case 'pvpLeave':
+      stopDraftRetry()
       net.close()
       netState = { active: false, role: null, mySeat: 0, roomCode: '', inviteUrl: '', status: '已断开联机' }
       syncNav(); openPvpPanel()
