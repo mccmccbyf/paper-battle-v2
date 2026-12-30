@@ -1,4 +1,4 @@
-/* 纸上风云 V2.0 核心战斗引擎：墨力AP / 燃纸 / 概率暴击与小数乘区 / 元素反应 / 10大空间法则 / 暗置盖牌 / 蓄力核爆 / 战术AI */
+/* 纸上风云 · 战斗引擎。预览、拖动、连打、电脑出牌都使用同一份伤害计算。 */
 import { Records, Demo, Realms, BossConfigs } from './data.js'
 
 export const round1 = n => Math.round(n * 10) / 10
@@ -37,6 +37,12 @@ export function cardDef(piece) {
 
 export const isAttack = c => c.type === '攻击'
 export const isHeal = c => ['full', 'medics', 'food'].includes(c.kind)
+export const comboRules = {
+  blast: { title: '烈焰引爆', bonus: 3, hint: '火和爆打同一人，顺序不限。第二击 +3，标记消失。' },
+  beast: { title: '兽潮连击', bonus: 2, hint: '同回合每多打一张生物牌，额外伤害再加 2。换目标也算。' },
+  shock: { title: '水电感应', bonus: 3, hint: '先让敌人湿润，再用电攻击。伤害 +3、穿盾，敌人下回合少 1 墨。' },
+  mech: { title: '机械超频', bonus: 1, hint: '同时装备两件带「械」的道具，从下回合起每回合多 1 墨。少于两件就失效。' }
+}
 export const isMech = c => (c.tags || []).includes('械') && !!c.slot
 
 function makePlayer(id, side, opts = {}) {
@@ -53,7 +59,7 @@ function makePlayer(id, side, opts = {}) {
     firstZeroUsed: false,
     firstEffectUsed: false,
     firstCardUsed: false,
-    beastsPlayed: 0,
+    beastsPlayed: 0, beastNames: [],
     attacks: 0, cage: 0, sleep: false, hidden: false,
     smoke: null, smokePending: null,
     guard: 0, attacked: false,
@@ -183,7 +189,8 @@ export class DuelV2 {
   }
 
   cardCost(piece, as, p = this.current) {
-    const c = as ? Demo.cards[as] : cardDef(piece)
+    // 模仿术、科技卡按手中原牌付费，变出的牌只提供效果。
+    const c = cardDef(piece)
     if (!c) return 0
     let cost = c.cost ?? 1
     // CPU：每回合首张攻击牌 -1 费
@@ -199,49 +206,98 @@ export class DuelV2 {
     return cost
   }
 
-  critChance(piece, as, p = this.current, q = null) {
-    const c = as ? Demo.cards[as] : cardDef(piece)
-    if (!c || !isAttack(c)) return 0
-    let rate = c.family === '冷兵器' ? 0.30 : c.family === '生物' ? 0.18 : c.charge ? 0.25 : 0.20
-    if (powerOf(p) === 'hide' && p.hidden) rate += 0.25
-    if (q && q.marks?.vuln && c.family === '冷兵器') rate += 0.25
-    if (q && powerOf(p) === 'bleed' && q.effects?.['流血']) rate += 0.25
-    if (p.attacks >= 2) rate += 0.10
-    return Math.min(0.95, rate)
-  }
-
-  comboMult(p = this.current) {
-    return round1(1 + p.attacks * 0.15)
-  }
-
-  previewDamage(piece, as, p = this.current, q = null) {
-    const c = as ? Demo.cards[as] : cardDef(piece)
-    if (!c || !isAttack(c)) return 0
-    if (c.kind === 'pierce') return round1(c.value * this.comboMult(p))
-    if (c.kind === 'box') return c.value
-    let dmg = c.value + this.bonus(p)
-    // CPU：每回合首张攻击牌额外 +2 伤
-    if (p.gear.double && p.attacks === 0) dmg += 2
+  // 额外伤害在倍率之后加算，画面上的 +3 就是多 3 点。
+  attackPlan(piece, as, p = this.current, q = null, slot = '') {
+    const c = as && as !== piece.name ? Demo.cards[as] : cardDef(piece)
+    if (!c || !isAttack(c)) return { damage: 0, combos: [] }
+    if (c.kind === 'box') return { damage: c.value, combos: [] }
     const tags = c.tags || []
-    // 加法区
-    if (this.field.key === 'peak' && tags.includes('冷')) dmg += 1.5
-    if (this.field.key === 'abyss' && (tags.includes('火') || tags.includes('爆'))) dmg += 1.5
-    if (this.field.key === 'sea' && (tags.includes('水') || tags.includes('电'))) dmg += 1
+    let dmg = c.value + this.bonus(p)
+    if (p.gear.double && !p.attacks) dmg += 2
+    const hot = tags.includes('火') || tags.includes('爆')
+    if (this.field.key === 'peak' && tags.includes('冷')) dmg += 2
+    if (this.field.key === 'abyss' && hot) dmg += 2
+    if (this.field.key === 'sea' && (tags.includes('水') || tags.includes('电'))) dmg++
     if (this.hasRelic('sword', p) && tags.includes('冷')) dmg += 2
-    if (this.hasRelic('powder', p) && (tags.includes('火') || tags.includes('爆'))) dmg += 2
-    if (c.perk === 'swarm' && p.beastsPlayed > 0) dmg += p.beastsPlayed * 1.8
-    else if (tags.includes('兽') && p.beastsPlayed >= 1) dmg += 1.5
+    if (this.hasRelic('powder', p) && hot) dmg += 2
+    if (powerOf(p) === 'hide' && p.hidden) dmg += 2
+    if (powerOf(p) === 'bleed' && q?.effects.流血) dmg += 2
+    if (powerOf(p) === 'free' && this.field.team !== null) dmg *= p.team === this.field.team ? 1.25 : 1.12
+    if (powerOf(p) === 'force' && hot) dmg *= 1.2
+    if (q?.marks.vuln) dmg *= tags.includes('冷') ? 1.4 : 1.25
+    if (p.boost === '攻击') dmg *= 1.6
+    if (q && this.alienResist(q, c)) dmg *= 0.45
 
-    // 乘区倍率（电子化小数倍率！）
-    let mult = this.comboMult(p)
-    if (powerOf(p) === 'free' && this.field.team !== null) {
-      mult *= (p.team === this.field.team ? 1.25 : 1.12)
+    const combos = []
+    const add = (key, cards, count = 1) => {
+      const rule = comboRules[key], bonus = rule.bonus * count
+      combos.push({ key, title: rule.title, cards, bonus, count: count + 1 })
+      dmg += bonus
     }
-    if (powerOf(p) === 'force' && (tags.includes('火') || tags.includes('爆'))) mult *= 1.2
-    if (q && q.marks?.vuln) mult *= (tags.includes('冷') ? 1.4 : 1.25)
-    if (p.boost === '攻击') mult *= 1.6
-    if (q && this.alienResist(q, c)) mult *= 0.45
-    return round1(Math.max(0.5, dmg * mult))
+    const heroHit = !slot || slot === 'shield'
+    if (heroHit && c.family === '生物' && p.beastsPlayed) {
+      add('beast', [...(p.beastNames || []), c.name], p.beastsPlayed)
+    }
+    const trigger = tags.includes('火') ? 'fuse' : tags.includes('爆') ? 'burn' : null
+    if (heroHit && trigger && q?.marks[trigger]) add('blast', [q.markCards?.[trigger], c.name].filter(Boolean))
+    const shock = heroHit && tags.includes('电') && (q?.marks.wet || powerOf(p) === 'alien' || this.hasRelic('mjolnir', p))
+    if (shock) add('shock', [q?.markCards?.wet, c.name].filter(Boolean))
+    const piercing = !!(shock || (!slot && (p.gear.mortar || c.kind === 'pierce' || c.pierce)))
+    if (piercing && this.field.key === 'gate') dmg--
+    return { damage: round1(Math.max(0.5, dmg)), combos, piercing, tags, upgrade: piece.upgrade }
+  }
+
+  previewDamage(piece, as, p = this.current, q = null, slot = '') {
+    return this.attackPlan(piece, as, p, q, slot).damage
+  }
+
+  // 一起打只选择手中的实体牌。先试算每一张的费用，首攻折扣只用一次。
+  comboOptions(uid) {
+    const p = this.current
+    const first = p.hand.find(x => x.uid === uid)
+    if (!first || this.phase !== 'play' || p.cage || this.reason(first)) return []
+    const a = cardDef(first)
+    if (!isAttack(a) || (a.charge && !this.hasRelic('cosmos', p))) return []
+    const list = []
+    const next = { ...p, attacks: p.attacks + 1, firstCardUsed: true }
+    const append = (key, pieces) => {
+      const cost = pieces.reduce((sum, piece, i) => sum + this.cardCost(piece, null, i ? next : p), 0)
+      if (cost <= p.ap) list.push({ key, pieces, cost })
+    }
+    const others = p.hand.filter(x => x !== first && isAttack(cardDef(x)) && !this.reason(x))
+    for (const [i, second] of others.entries()) {
+      const b = cardDef(second)
+      if (a.family === '生物' && b.family === '生物') {
+        append('beast', [first, second])
+        for (const third of others.slice(i + 1)) {
+          if (cardDef(third).family === '生物') append('beast', [first, second, third])
+        }
+      }
+      if ((a.tags.includes('火') && b.tags.includes('爆')) || (a.tags.includes('爆') && b.tags.includes('火'))) {
+        append('blast', [first, second])
+      }
+      if (a.tags.includes('水') && b.tags.includes('电')) append('shock', [first, second])
+    }
+    return list.sort((a, b) => b.pieces.length - a.pieces.length || a.cost - b.cost)
+  }
+
+  startCombo(ids, side) {
+    if (!Array.isArray(ids) || !this.enemies.some(q => q.side === side && !q.hidden && q.smoke == null)) return null
+    const option = this.comboOptions(ids[0]).find(o => o.pieces.map(x => x.uid).join() === ids.join())
+    if (!option) return null
+    this.volley = { ids: option.pieces.map(x => x.uid), side, owner: this.active, turn: this.current.turn }
+    return this.nextCombo()
+  }
+
+  nextCombo() {
+    const v = this.volley
+    if (!v || this.phase !== 'play') return null
+    const uid = v.ids.shift()
+    if (!v.ids.length) this.volley = null
+    // 每一击都允许暗置、抵消、救援。目标退场就保留尚未打出的牌。
+    const ev = v.owner === this.active && v.turn === this.current.turn && this.play(uid, null, v.side, '')
+    if (!ev && this.phase !== 'counter') this.volley = null
+    return ev || null
   }
 
   alienResist(p, c) {
@@ -291,6 +347,7 @@ export class DuelV2 {
   }
 
   begin() {
+    this.phase = 'play'
     const p = this.current
     p.turn++
     p.started = false
@@ -302,6 +359,7 @@ export class DuelV2 {
     p.firstEffectUsed = false
     p.firstCardUsed = false
     p.beastsPlayed = 0
+    p.beastNames = []
 
     // 计算本回合墨力上限（第 1 轮先手 2 墨平衡先手优势，其余 3 墨，第 4 轮起 4 墨）
     let maxAp = (this.round === 1 && p.side === 0) ? 2 : (Demo.baseAP + (this.round >= 4 ? 1 : 0))
@@ -333,30 +391,38 @@ export class DuelV2 {
     p.attacked = false
 
     // 标记递减
-    for (const k of ['wet', 'burn', 'vuln']) {
+    for (const k of ['wet', 'burn', 'fuse', 'vuln']) {
       if (p.marks[k]) {
         p.marks[k]--
         if (p.marks[k] <= 0) delete p.marks[k]
       }
     }
 
-    // 持续伤害与青霉素结算（支持一位小数）
+    // 同时结算，不会在细菌和青霉素相抵时短暂进入濒死。
     const dots = Object.keys(p.effects)
-    const recovery = p.gear.regen ? 1.5 : 0
-    if (dots.length || recovery) {
-      let dmgDots = dots.reduce((s, k) => s + (k === '流血' ? 1.2 : 1.0), 0)
-      if (p.marks.vuln && dots.length) dmgDots = round1(dmgDots * 1.3)
-      const net = round1(recovery - dmgDots)
-      p.hp = round1(Math.min(p.max, p.hp + net))
+    if (dots.length || p.gear.regen) {
+      const before = this.players.map(x => x.hp)
+      const recovery = p.gear.regen ? 1 : 0
+      const loss = dots.length + (p.marks.vuln ? dots.filter(k => k !== '流血').length : 0)
+      p.hp = round1(Math.min(p.max, p.hp + recovery - loss))
+      const delta = round1(p.hp - before[p.side])
+      const lines = dots.map(k => k + ' −' + (p.marks.vuln && k !== '流血' ? 2 : 1))
+      if (recovery) lines.push('青霉素 +1')
       for (const k of dots) if (--p.effects[k] <= 0) delete p.effects[k]
-      this.record([...dots, ...(recovery ? ['青霉素'] : [])].join('、') + ' · 生命 ' + (net > 0 ? '+' : '') + fmtNum(net))
+      const result = lines.join('　') + ' · ' + (delta ? '生命 ' + (delta > 0 ? '+' : '') + fmtNum(delta) : loss ? '正好抵消' : '生命已满')
+      this.record(result)
+      this.pulse({ before, result, tick: '回合结算', number: delta, tickCards: [...dots, ...(recovery ? ['青霉素'] : [])] })
     }
 
     if (p.hp <= 0) {
-      this.checkDying('draw')
+      this.checkDying('afterTicks')
       return
     }
+    this.afterTicks()
+  }
 
+  afterTicks() {
+    const p = this.current
     // 结算蓄力核弹！（若上回合蓄力且未被睡/死）
     if (p.charging && !p.sleep) {
       const ch = p.charging
@@ -364,12 +430,17 @@ export class DuelV2 {
       const target = this.players[ch.target]
       if (target && !target.dead) {
         const ev = this.fireChargedNuke(p, ch)
-        this.pendingChargeEvent = ev
-        if (this.phase === 'over' || this.phase === 'rescue') return
+        this.pulse(ev)
+        if (ev.needsRescue) return
       }
     }
 
     this.drawTurn()
+  }
+
+  pulse(event) {
+    this.pulses ??= []
+    this.pulses.push({ source: this.active, target: this.active, after: this.players.map(p => p.hp), ...event })
   }
 
   fireChargedNuke(p, ch) {
@@ -377,8 +448,10 @@ export class DuelV2 {
     const c = Demo.cards[ch.card]
     const ev = {
       source: p.side, target: q.side, slot: '', card: ch.card, from: ch.from,
-      damage: ch.damage, before: this.players.map(x => x.hp), number: 0, result: '', reactions: ['☄️ 蓄力落雷!']
+      ...ch.plan, landed: true, damage: ch.damage, before: this.players.map(x => x.hp), number: 0, result: '', reactions: ['蓄力落地']
     }
+    if (q.hidden || q.smoke != null) { ev.negated = true; ev.result = '目标已隐蔽，攻击落空'; return this.finish(ev) }
+    q.attacked = true
     // 检查目标是否暗置了拦截导弹或烟雾弹
     const trapRes = this.triggerTrap(q, p, c, ev)
     if (trapRes === 'negated') return this.finish(ev)
@@ -389,6 +462,7 @@ export class DuelV2 {
     const p = this.current
     if (p.sleep) {
       this.record(p.sleep + ' · 跳过摸牌与行动')
+      this.pulse({ tick: '沉睡', result: p.sleep + ' · 跳过摸牌与行动' })
       p.sleep = false
       p.charging = null
       this.phase = 'play'
@@ -430,7 +504,10 @@ export class DuelV2 {
       else this.discardFor(this.current, ...chosen)
       this.record('超限弃掉 ' + chosen.length + ' 张' + (thief ? '，由小偷收取' : ''))
       // 幽冥渡口法则：弃牌灵伤
-      if (this.field.key === 'ghost') this.ghostStrike(this.current, chosen.length)
+      if (this.field.key === 'ghost') {
+        this.ghostStrike(this.current, chosen.length, 'pass')
+        if (this.phase !== 'discard') return true
+      }
       this.pass()
     } else {
       this.discardFor(this.current, ...rest)
@@ -459,30 +536,37 @@ export class DuelV2 {
       p.hand.push(...more)
       extraText += ' · 礼帽摸1'
     }
+    const before = this.players.map(x => x.hp)
     if (this.field.key === 'ghost') {
       this.ghostStrike(p, 1)
       extraText += ' · 幽冥灵伤2'
     }
     const result = `燃纸「${piece.name}」 · 墨力+1 护盾+1${extraText}`
     this.record(result, p.side)
-    return { source: p.side, target: p.side, card: null, skill: 'burn', number: 0, result, before: this.players.map(x => x.hp) }
+    return { source: p.side, target: p.side, card: null, skill: 'burn', number: 0, result, before, after: before }
   }
 
-  ghostStrike(p, times) {
+  ghostStrike(p, times, resume = 'play') {
     const foes = this.alive.filter(q => q.team !== p.team && !q.hidden)
     if (!foes.length) return
     for (let i = 0; i < times; i++) {
       const t = foes[Math.floor(Math.random() * foes.length)]
-      t.hp -= 2
+      const before = this.players.map(x => x.hp)
+      t.hp = round1(t.hp - 2)
+      this.pulse({ before, target: t.side, tick: '幽冥渡口', result: '灵伤 · 扣 2 血' })
       this.record(`幽冥渡口 · 灵伤 ${roleOf(t).name} -2`, p.side)
     }
-    if (this.alive.some(x => x.hp <= 0)) this.checkDying('play')
+    if (this.alive.some(x => x.hp <= 0)) this.checkDying(resume)
   }
 
   // 电子化核心机制：暗置盖牌
+  trapCost(piece, p = this.current) {
+    return powerOf(p) === 'hide' && p.hidden ? 0 : Math.min(1, this.cardCost(piece, null, p))
+  }
+
   canTrap(piece) {
     const c = cardDef(piece)
-    return !!c?.trap && this.current.traps.length < 2
+    return !!c?.trap && !this.sealed(this.current, c) && this.current.traps.length < 2
   }
 
   setTrap(uid) {
@@ -492,7 +576,7 @@ export class DuelV2 {
     if (idx === -1) return null
     const piece = p.hand[idx]
     if (!this.canTrap(piece)) return null
-    const cost = (powerOf(p) === 'hide' && p.hidden) ? 0 : Math.min(1, this.cardCost(piece, null, p))
+    const cost = this.trapCost(piece)
     if (p.ap < cost) return null
     p.ap -= cost
     p.started = true
@@ -514,7 +598,8 @@ export class DuelV2 {
     if (idx === -1) return null
 
     const [trap] = defender.traps.splice(idx, 1)
-    this.discardFor(defender, trap)
+    event.trap = trap.name
+    if (cardDef(trap).kind !== 'barrier') this.discardFor(defender, trap)
     event.reactions = event.reactions || []
 
     // 血月影城法则：暗置触发额外造成 2 伤 + 摸 1 牌
@@ -528,16 +613,21 @@ export class DuelV2 {
       attacker.hp -= 3
       event.reactions.push('🚀 拦截导弹！反伤3')
       event.result = `被暗置【拦截导弹】空中击落，反伤 3 血！`
+      event.negated = true
       return 'negated'
     }
     if (trap.name === '烟雾弹') {
       event.reactions.push('💨 暗置烟雾闪避！')
       event.result = `触发暗置【烟雾弹】，完全闪避本次攻击！`
+      event.negated = true
       return 'negated'
     }
     if (trap.name === '水屏障' || trap.name === '电子屏障') {
       const extraUses = this.field.key === 'sea' ? 4 : 3
+      const prior = this.mechCount(defender)
+      if (defender.gear.shield) this.remove(defender, 'shield')
       defender.gear.shield = { ...trap, hp: 3, uses: extraUses }
+      this.checkMech(defender, prior, event)
       event.reactions.push(`🛡️ 暗置${trap.name}展开！`)
       return 'shielded'
     }
@@ -575,17 +665,19 @@ export class DuelV2 {
       p.smoke = this.active
       delete p.smokePending
     }
-    const prevActive = this.active
+    this.volley = null
     do {
       this.active = (this.active + 1) % this.players.length
-      if (this.active <= prevActive) {
+      if (this.active === 0) {
         this.round++
         // 焚天炼狱法则：每轮结束全体灼烧 1 血
         if (this.field.key === 'abyss') {
-          for (const x of this.alive) x.hp -= 1
+          const before = this.players.map(x => x.hp)
+          for (const x of this.alive) x.hp = round1(x.hp - 1)
+          this.pulse({ before, tick: '焚天炼狱', result: '本轮结束 · 全员受到 1 点灼烧', realm: 'abyss' })
           this.record('🔥 焚天炼狱 · 全体灼烧 -1', 0)
           if (this.alive.some(x => x.hp <= 0)) {
-            this.checkDying('draw')
+            this.checkDying('begin')
             return
           }
         }
@@ -613,7 +705,11 @@ export class DuelV2 {
     if (this.phase !== 'play') return '现在不能出牌'
     const p = this.current
     if (!p.hand.includes(piece)) return '手牌已变化'
-    if (!as && this.isProxy(cardDef(piece))) return this.options(piece).length ? '' : '暂无可模仿牌'
+    if (!as && this.isProxy(cardDef(piece))) {
+      const cost = this.cardCost(piece)
+      if (p.ap < cost) return `需 ${cost} 墨力`
+      return this.options(piece).length ? '' : '暂无可模仿牌'
+    }
     if (as && !this.options(piece).includes(as)) return '无法变化'
     const c = as ? Demo.cards[as] : cardDef(piece)
     const cost = this.cardCost(piece, as, p)
@@ -695,6 +791,7 @@ export class DuelV2 {
     if (!opt) return null
     const p = this.current, k = this.skill, q = this.players[opt.side]
     p.skillUsed = true
+    const prior = this.mechCount(p)
     let result
     if (k === 'craft') {
       result = '制造 ' + opt.name + ' · ' + this.equip({ name: opt.name, uid: this.uid++ }, opt.slot)
@@ -721,7 +818,16 @@ export class DuelV2 {
       result = '本回合' + opt.name + '增幅激活'
     }
     this.record(result)
-    return { source: p.side, target: q.side, card: k === 'craft' ? opt.name : null, skill: k, number: 0, result, before: this.players.map(x => x.hp) }
+    const event = { source: p.side, target: q.side, card: k === 'craft' ? opt.name : null, skill: k, number: 0, result, before: this.players.map(x => x.hp) }
+    this.checkMech(p, prior, event)
+    return event
+  }
+
+  checkMech(p, prior, event) {
+    if (prior < 2 && this.mechCount(p) >= 2) {
+      event.overclock = Object.values(p.gear).filter(x => isMech(cardDef(x))).map(x => x.name)
+      this.record('机械超频 · 从下回合起每回合 +1 墨力', p.side)
+    }
   }
 
   original(piece) {
@@ -756,6 +862,7 @@ export class DuelV2 {
     const p = this.current, c = Demo.cards[piece.name]
     if (c.slot === 'magnet' && this.alive.some(q => q.gear.magnet)) {
       const count = this.clearGear(this.alive, true)
+      for (const q of this.alive) q.cage = 0
       this.pile.push(this.original(piece))
       shuffle(this.pile)
       return '双磁铁 · ' + (count + 1) + ' 件装备洗回牌堆'
@@ -779,8 +886,7 @@ export class DuelV2 {
       }
       return `吸回 ${count} 件装备${cagesCleared ? `并吸走 ${cagesCleared} 座囚笼` : ''} · 持续生效`
     }
-    const oc = this.mechCount(p) >= 2 ? ' · ⚙️机械超频激活!' : ''
-    return c.desc + oc
+    return c.kind === 'barrier' ? `每次最多抵 3 点 · 可挡 ${p.gear.shield.uses} 次` : c.desc
   }
 
   retain(slot) {
@@ -798,7 +904,7 @@ export class DuelV2 {
   play(uid, as, side, slot) {
     const p = this.current, piece = p.hand.find(x => x.uid === uid)
     if (!piece || this.reason(piece, as) || (!as && this.isProxy(cardDef(piece)))) return null
-    const c = as ? Demo.cards[as] : cardDef(piece)
+    const c = as && as !== piece.name ? Demo.cards[as] : cardDef(piece)
     const targets = this.targets(c)
     const opt = side == null ? targets[0] : targets.find(t => t.side === side && (slot == null || slot === t.slot))
     if (!opt) return null
@@ -809,7 +915,7 @@ export class DuelV2 {
     p.ap -= cost
     p.started = true
     p.firstCardUsed = true
-    if (['效果', '特殊'].includes(c.type)) p.firstEffectUsed = true
+    if (['效果', '特殊'].includes(cardDef(piece).type)) p.firstEffectUsed = true
 
     p.hand.splice(p.hand.indexOf(piece), 1)
     if (!c.slot) this.discardFor(p, piece)
@@ -838,14 +944,23 @@ export class DuelV2 {
     }
 
     if (isAttack(c)) {
+      const plan = this.attackPlan(piece, as, p, opt.slot && opt.slot !== 'shield' ? null : q, opt.slot)
+      Object.assign(event, plan)
       p.attacks++
       this.engaged = true
-      event.damage = this.previewDamage(piece, as, p, q)
-      if ((c.tags || []).includes('兽')) p.beastsPlayed++
+      if (c.family === '生物' && (!opt.slot || opt.slot === 'shield')) {
+        p.beastsPlayed++
+        ;(p.beastNames ??= []).push(c.name)
+      }
+      if (plan.combos.some(x => x.key === 'blast')) {
+        delete q.marks.burn
+        delete q.marks.fuse
+      }
 
       // 蓄力核弹：除非有【宇宙核心】遗物，否则先进入 1 回合蓄力预警！
       if (c.charge && !opt.slot && !this.hasRelic('cosmos', p)) {
-        p.charging = { card: c.name, from: piece.name, target: q.side, damage: event.damage, turns: 1 }
+        p.charging = { card: c.name, from: piece.name, target: q.side, damage: event.damage, turns: 1, plan }
+        event.charging = true
         event.result = `☄️ 锁定 ${roleOf(q).name}！下回合砸落 ${event.damage} 点核爆！`
         event.reactions.push('☄️ 天降预警!')
         return this.finish(event)
@@ -867,7 +982,9 @@ export class DuelV2 {
 
     if (c.slot) {
       const item = as && as !== piece.name ? { uid, name: as, original: piece.name, upgrade: piece.upgrade } : piece
+      const prior = this.mechCount(p)
       event.result = this.equip(item, opt.slot)
+      this.checkMech(p, prior, event)
     } else switch (c.kind) {
       case 'intercept':
         if (q.charging) {
@@ -881,8 +998,11 @@ export class DuelV2 {
         }
         break
       case 'cage':
-        q.cage += c.value
-        event.result = '囚笼耐久 ' + q.cage
+        if (this.enemies.some(x => x.gear.magnet) && !p.hidden) event.result = '对方的强力磁铁吸走了囚笼'
+        else {
+          q.cage += c.value
+          event.result = '囚笼耐久 ' + q.cage + ' · 先打破才能攻击别人'
+        }
         break
       case 'sleep':
         q.sleep = c.name
@@ -903,8 +1023,13 @@ export class DuelV2 {
       case 'acid': {
         const foes = this.enemies.filter(x => !x.hidden && x.smoke == null)
         const cnt = this.clearGear(foes, false)
-        for (const f of foes) f.marks.wet = 2
-        event.result = `冲走 ${cnt} 件装备，并附加「湿润」`
+        let cages = 0
+        for (const f of foes) {
+          if (f.cage) { f.cage = 0; cages++ }
+          f.marks.wet = 2
+          ;(f.markCards ??= {}).wet = c.name
+        }
+        event.result = `冲走 ${cnt} 件装备${cages ? '、' + cages + ' 座囚笼' : ''} · 湿润后用电 +3`
         event.reactions.push('💧 全体湿润')
         break
       }
@@ -920,6 +1045,7 @@ export class DuelV2 {
       case 'realm': {
         const neutral = opt.slot === 'neutral'
         this.field = neutral ? { key: this.initial, team: null } : { key: this.home().key, team: p.team }
+        event.realm = this.field.key
         if (powerOf(p) === 'free') { p.ap += 1; event.reactions.push('🌬️ 自由者+1墨力') }
         event.result = neutral ? '回到中立空间' : `${this.home().name} · ${this.realmInfo().law}`
         break
@@ -969,9 +1095,9 @@ export class DuelV2 {
   }
 
   resolveAttack(event, piece = null) {
-    const p = this.current, q = this.players[event.target], c = piece ? cardDef(piece) : Demo.cards[event.card], slot = event.slot
+    const p = this.current, q = this.players[event.target], c = Demo.cards[event.card], slot = event.slot
     let damage = round1(Math.max(0, event.damage - (event.reduced || 0)))
-    const tags = c.tags || []
+    const tags = event.tags || c.tags || []
 
     if (slot === 'cage') {
       p.cage = round1(Math.max(0, p.cage - damage))
@@ -991,58 +1117,11 @@ export class DuelV2 {
         event.result = '魔盒 · 扣 ' + fmtNum(damage) + ' 血'
       } else event.result = '魔盒 · 回复 ' + fmtNum(this.heal(q, c.value)) + ' 血'
     } else {
-      let piercing = !slot && (p.gear.mortar || c.kind === 'pierce' || c.pierce)
-      if (piercing && this.field.key === 'gate') damage = round1(Math.max(0.5, damage - 1))
-
-      // === 电子化概率与乘区系统（浮动 / 暴击 / 生物二连 / 擦伤偏斜） ===
-      if (c.kind !== 'pierce') {
-        // 1. 伤害浮动（远程/爆破方差更大，冷兵器更稳）
-        const spread = c.family === '远程' ? (0.82 + Math.random() * 0.46) : (0.94 + Math.random() * 0.14)
-        damage = round1(damage * spread)
-
-        // 2. 暴击判定
-        const critRate = this.critChance(piece || { name: c.name }, null, p, q)
-        if (Math.random() < critRate) {
-          const critMult = c.family === '冷兵器' ? 1.65 : 1.55
-          damage = round1(damage * critMult)
-          event.reactions.push(`💥 暴击 ×${critMult}!`)
-        }
-
-        // 3. 生物专属：35% 概率双重啃噬 ×1.45
-        if (c.family === '生物' && Math.random() < 0.35) {
-          damage = round1(damage * 1.45)
-          event.reactions.push('🐾 双重啃噬 ×1.45!')
-        }
-
-        // 4. 连击倍率提示
-        if (p.attacks >= 2) {
-          event.reactions.push(`🔥 连击 ×${this.comboMult(p)}`)
-        }
-      }
-
-      // === 元素反应乘区 ===
-      // 1. 水 + 电 = 感电（穿防 ×1.35 + 目标下回合墨力 -1）
-      const forceElec = tags.includes('电') && (q.marks.wet || powerOf(p) === 'alien' || this.hasRelic('mjolnir', p))
-      if (forceElec) {
-        piercing = true
-        damage = round1(damage * 1.35 + 1.5)
+      const piercing = event.piercing ?? (!slot && (p.gear.mortar || c.kind === 'pierce' || c.pierce))
+      if (event.combos?.some(x => x.key === 'shock')) {
         delete q.marks.wet
         q.marks.shockPenalty = 1
-        event.reactions.push('⚡ 感电 ×1.35!')
-      }
-      // 2. 火 + 爆 = 殉爆（主目标 ×1.25 + 全体溅射 2.0）
-      if (tags.includes('爆') && q.marks.burn) {
-        delete q.marks.burn
-        for (const foe of this.enemies) if (foe !== q && !foe.hidden) foe.hp = round1(foe.hp - 2)
-        damage = round1(damage * 1.25)
-        event.reactions.push('💥 殉爆 ×1.25!')
-      }
-
-      // 5. 防守方概率擦伤/偏斜（持盾 15%，金刚神 25%）
-      const deflectRate = powerOf(q) === 'guard' ? 0.25 : (q.gear.shield || q.guard > 0 ? 0.15 : 0)
-      if (!piercing && deflectRate > 0 && Math.random() < deflectRate) {
-        damage = round1(damage * 0.65)
-        event.reactions.push('🛡️ 偏斜 ×0.65')
+        event.reactions.push('穿盾 · 下回合少 1 墨')
       }
 
       const rawAfterRoll = damage
@@ -1059,7 +1138,12 @@ export class DuelV2 {
         event.barrier = shield.name
         event.blocked = absorbed > 0
         shieldWasHit = absorbed > 0
-        if (shield.uses != null) shield.uses--
+        if (shield.name === '电子屏障' && shieldWasHit) {
+          p.marks.wet = 2
+          ;(p.markCards ??= {}).wet = shield.name
+          event.reactions.push('攻击者湿润')
+        }
+        if (shield.uses != null) { shield.uses--; shield.hp = 3 }
         const expired = shield.uses != null ? shield.uses === 0 : shield.hp <= 0
         if (expired) this.remove(q, 'shield')
       }
@@ -1081,24 +1165,31 @@ export class DuelV2 {
       const prevented = round1(Math.max(0, rawAfterRoll - damage))
       event.result = (prevented > 0 ? `抵挡 ${fmtNum(prevented)} · ` : '') + `扣 ${fmtNum(damage)} 血`
 
-      // 挂元素标记
-      if (tags.includes('水') && !q.marks.wet) { q.marks.wet = 2; event.reactions.push('💧 湿润') }
-      if (tags.includes('火') && !q.marks.burn) { q.marks.burn = 2; event.reactions.push('🔥 灼热') }
+      const mark = (key, text) => {
+        q.marks[key] = 2
+        ;(q.markCards ??= {})[key] = c.name
+        event.reactions.push(text)
+      }
+      if (tags.includes('水')) mark('wet', '湿润 · 接电 +3')
+      if (!event.combos?.some(x => x.key === 'blast')) {
+        if (tags.includes('火')) mark('burn', '灼热 · 接爆 +3')
+        if (tags.includes('爆')) mark('fuse', '引信 · 接火 +3')
+      }
 
       // 轻巧小牌特效
       if (c.perk === 'draw1') { p.hand.push(...this.drawFor(p, 1)); event.reactions.push('🔪 顺手摸1') }
       if (c.perk === 'vuln') { q.marks.vuln = 2; event.reactions.push('💔 易伤') }
-      if (c.perk === 'bleed1') { q.effects['流血'] = 2; event.reactions.push('🩸 流血') }
+      if (c.perk === 'bleed1') { q.effects['流血'] = Math.max(q.effects['流血'] || 0, 2); event.reactions.push('🩸 流血') }
       if (c.perk === 'ap1' && shieldWasHit) { q.guard = round1(Math.max(0, q.guard - 1)) }
 
       // 吸血（50% 平衡）与流血
       if (damage > 0 && powerOf(p) === 'drain') event.result += ' · 吸血 +' + fmtNum(this.heal(p, round1(damage * 0.5)))
-      if (damage > 0 && (powerOf(p) === 'bleed' && c.family === '冷兵器' || piece?.upgrade === 'venom')) {
+      if (damage > 0 && (powerOf(p) === 'bleed' && c.family === '冷兵器' || event.upgrade === 'venom')) {
         q.effects['流血'] = 3
         event.reactions.push('🩸 流血')
       }
       if (damage > 0 && this.field.key === 'snow') {
-        if (tags.includes('兽')) q.effects['流血'] = 2
+        if (tags.includes('兽')) q.effects['流血'] = Math.max(2, q.effects['流血'] || 0)
         if (tags.includes('冷')) q.marks.vuln = 2
       }
     }
@@ -1107,7 +1198,10 @@ export class DuelV2 {
 
   finish(event) {
     const q = this.players[event.target]
-    event.number = q.hp - event.before[q.side]
+    event.number = round1(q.hp - event.before[q.side])
+    if (!event.charging && !event.negated) for (const combo of event.combos || []) {
+      event.reactions.push(combo.title + ' +' + combo.bonus)
+    }
     const label = (event.from !== event.card ? event.from + ' → ' : '') + event.card
     const reactStr = event.reactions?.length ? ' [' + event.reactions.join(' ') + ']' : ''
     this.record(label + (event.target !== event.source ? ' → ' + roleOf(q).name : '') + ' · ' + event.result + reactStr, event.source)
@@ -1121,10 +1215,13 @@ export class DuelV2 {
         x.ap += 1
         this.record(`🔥 【首领狂暴】${x.bossInfo.name} 切换空间「${this.realmInfo().name}」并获 4 点护盾！`, x.side)
         event.reactions = [...(event.reactions || []), '🔥 首领狂暴!']
+        this.pulse({ source: x.side, target: x.side, realm: this.field.key, result: '首领狂暴 · 护盾 +4' })
       }
     }
 
-    if (this.alive.some(x => x.hp <= 0)) this.checkDying('play')
+    event.after = this.players.map(p => p.hp)
+    event.needsRescue = this.alive.some(x => x.hp <= 0)
+    if (event.needsRescue) this.checkDying(event.landed ? 'draw' : 'play')
     else this.refreshIntents()
     return event
   }
@@ -1190,6 +1287,9 @@ export class DuelV2 {
       this.phase = 'over'
       this.winner = this.alive[0]?.team ?? null
     } else if (this.current.dead) this.pass()
+    else if (this.resume === 'begin') this.begin()
+    else if (this.resume === 'afterTicks') this.afterTicks()
+    else if (this.resume === 'pass') this.pass()
     else if (this.resume === 'draw') this.drawTurn()
     else this.phase = 'play'
     this.refreshIntents()
@@ -1207,6 +1307,7 @@ export class DuelV2 {
     const result = '救援' + roleOf(q).name + ' · 生命 ' + q.hp
     this.record(name + ' · ' + result, p.side)
     const event = { before, source: p.side, target: q.side, card: name, from: opt.from, number: q.hp - before[q.side], result }
+    event.after = this.players.map(x => x.hp)
     this.nextRescue()
     return event
   }
@@ -1276,12 +1377,13 @@ export class DuelV2 {
       const tags = c.tags || []
       // AI 主动打元素反应！
       if (tags.includes('电') && q.marks.wet) bonus += 16
-      if (tags.includes('爆') && q.marks.burn) bonus += 14
+      if ((tags.includes('爆') && q.marks.burn) || (tags.includes('火') && q.marks.fuse) || (c.family === '生物' && p.beastsPlayed)) bonus += 14
       if (q.charging) bonus += 10 // 优先集火正在蓄力核爆的敌人
       const block = (p.gear.mortar || c.kind === 'pierce' || c.pierce) ? 0 : (q.gear.shield?.hp || 0) + q.guard
-      const net = dmg - block
+      const net = Math.max(0, dmg - block)
       if (net >= q.hp) return 45 + net + bonus
-      return 14 + net + bonus - cost * 1.5
+      // 护盾再厚也值得削减，避免双方把所有攻击牌都拿去燃纸。
+      return 14 + net + (dmg - net) * .65 + bonus - cost * 1.5
     }
     switch (c.kind) {
       case 'intercept': return q.charging ? 40 : 0
@@ -1344,7 +1446,7 @@ export class DuelV2 {
     // 2. 如果敌方正在蓄力核弹，且手上有可暗置的拦截导弹/烟雾弹/屏障，优先暗置！
     if (this.enemies.some(e => e.charging) && p.traps.length < 2 && p.ap >= 1) {
       const trapCard = p.hand.find(x => ['拦截导弹', '烟雾弹', '水屏障', '电子屏障'].includes(x.name))
-      if (trapCard) return this.setTrap(trapCard.uid)
+      if (trapCard && this.canTrap(trapCard)) return this.setTrap(trapCard.uid)
     }
 
     // 3. 寻优出牌

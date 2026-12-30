@@ -97,16 +97,13 @@ export function createCardDragSystem({ getGame, getMySeat = () => 0, canInteract
     const c = cardDef(piece), p = game.players[getMySeat()], q = game.players[targetSide]
     if (isAttack(c)) {
       if (p.cage) return `⛓️ 击打囚笼（剩余 ${fmtNum(p.cage)}）`
-      const dmg = game.previewDamage(piece, null, p, q)
-      const critPct = Math.round(game.critChance(piece, null, p, q) * 100)
-      const tags = c.tags || []
-      const extra = [`💥${critPct}%暴击`]
-      if (game.alienResist(q, c)) extra.push('👽抗性×0.45')
-      if (tags.includes('电') && q.marks?.wet) extra.push('⚡感电×1.35!')
-      if (tags.includes('爆') && q.marks?.burn) extra.push('💥殉爆×1.25!')
-      if (c.family === '生物') extra.push('🐾35%连啃')
-      if (c.charge && !game.hasRelic('cosmos', p)) return `☄️ 锁定蓄力核爆 ~${fmtNum(dmg)} 伤 · ${extra.join(' ')}`
-      return `⚔️ ${roleOf(q).name} · 基准 ${fmtNum(dmg)} 伤 · ${extra.join(' ')}`
+      if (c.kind === 'box') return '一半概率回血，一半概率扣血'
+      const plan = game.attackPlan(piece, null, p, q)
+      const extra = plan.combos.map(x => x.title + ' +' + x.bonus)
+      if (plan.piercing) extra.push('穿盾')
+      if (game.alienResist(q, c)) extra.push('抗性 ×0.45')
+      if (c.charge && !game.hasRelic('cosmos', p)) extra.push('下回合落地')
+      return [roleOf(q).name, '防御前 ' + fmtNum(plan.damage) + ' 伤', ...extra].join(' · ')
     }
     if (c.kind === 'full') return `💚 ${roleOf(q).name} 回复满血`
     if (c.kind === 'smoke') return `💨 掩护 ${roleOf(q).name}`
@@ -292,7 +289,7 @@ export function createCardDragSystem({ getGame, getMySeat = () => 0, canInteract
     const targeted = isTargetedCard(game, piece)
     const validSides = targeted && !reason ? [...new Set(game.targets(c).map(t => t.side))] : []
     const canBurn = !p.burnedThisTurn
-    const canTrap = game.canTrap(piece) && p.ap >= Math.min(1, game.cardCost(piece, null, p))
+    const canTrap = game.canTrap(piece) && p.ap >= game.trapCost(piece, p)
 
     drag = {
       uid, piece, cardEl, game, targeted, reason, validSides, canBurn, canTrap,

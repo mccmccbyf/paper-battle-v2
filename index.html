@@ -3,18 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>纸上风云 · 电子觉醒 V2.0</title>
+<link rel="icon" href="data:,">
+<title>纸上风云 · 万象交锋 V2.2</title>
 <link rel="stylesheet" href="styles/base.css">
 <link rel="stylesheet" href="styles/v2.css">
+<link rel="stylesheet" href="styles/battle.css">
+<link rel="stylesheet" href="styles/cinema.css">
 </head>
 <body>
 <main id="table">
-  <div id="land" aria-hidden="true"></div><div id="dust" aria-hidden="true"></div>
+  <div id="land" aria-hidden="true"></div><canvas id="weather" aria-hidden="true"></canvas>
   <header>
     <div class="brand">
       <img src="assets/ui/brand.webp" alt="纸上风云">
       <span>贰零<br>壹贰</span>
-      <em class="v2-badge">V2.0</em>
     </div>
     <div class="mapTitle">
       <button id="location" data-act="map" aria-label="空间法则与战场预览"></button>
@@ -29,7 +31,11 @@
     <article id="p2" class="fighter left"></article>
     <article id="p3" class="fighter right"></article>
     <canvas id="battleFx" aria-hidden="true"></canvas>
-    <div id="round"></div><div id="middle"></div>
+    <canvas id="reaction" aria-hidden="true"></canvas>
+    <div id="feed" role="log" aria-live="polite" aria-label="出牌播报" aria-relevant="additions"></div>
+    <div id="legend" aria-hidden="true"></div>
+    <div id="middle"></div>
+    <div id="lessons"></div>
   </section>
   <section class="desk" aria-label="手牌区">
     <div id="handCount" class="ornament"></div>
@@ -47,6 +53,7 @@
   <div id="aimTip" hidden></div>
 </div>
 <div class="visually-hidden" role="status" id="reader"></div>
+<div id="hint" role="tooltip" hidden></div>
 <dialog id="modal"></dialog>
 <script type="module" src="src/main.js"></script>
 </body>
