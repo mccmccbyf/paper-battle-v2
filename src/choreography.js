@@ -1,3 +1,4 @@
+import { flame } from './fire.js'
 import { createTalisman } from './talisman.js'
 
 // Coordinates are in CSS pixels. u runs 0..1 up to contact, a runs 0..1 after it.
@@ -168,21 +169,77 @@ export function choreography(ctx, fx, imageFor) {
     }
   }
 
-  function projectile({x,y,ox,oy,s,u,a,card,result}) {
+  function ignition(x,y,s,time,a,d,big) {
+    // Each jet starts where a burning droplet lands. It rises and goes out
+    // independently instead of stretching a single flash across the arena.
+    const t=out(a*1.3)
+    const envelope=ease(a*14)*ease((1-a)*2)
+    glow(x,y,s*.44,'#ff7226',.64*(1-ease(a*2.8)))
+    glow(x,y+s*.18,s*.4,'#ad3913',.44*envelope)
+    const count=big?5:4
+    for(let i=0;i<count;i++) {
+      const dx=(i/(count-1)-.5)
+      const px=x+d*dx*s*.44*t
+      const py=y+s*(.23+.06*sin(9*i))*t
+      const life=ease((a-rand(i)*.10)*9)*ease((.78-a+.22*rand(i)) * 2.8)
+      const height=s*(.32+rand(i+64)*.38)*(1-.65*Math.abs(dx))*life
+      glow(px,py-height*.1,s*.15,'#ff760d',life*.67)
+      flame(ctx,px,py,s*(.33+rand(i+4)*.16),height,1.62*time+rand(i)*2,life*.86,d*(dx*.25+.07))
+    }
+    // Ballistic shards drop while tiny embers are carried in the opposite direction.
+    for(let i=0;i<30;i++) {
+      const p=a*(1+rand(i+8))
+      if(p>=1) continue
+      const drift=(rand(i+2)-.5)*s*.98
+      const dx=p*drift
+      const dy=s*(p*p*(i%3?-.15:.67)-p*(.26+.32*rand(i+4)))
+      stroke([[x+dx,y+dy],[x+dx-drift*.02,y+dy+s*.015]],i%2?'#ffb341':'#fef1bd',i%3?1:2,1-p)
+    }
+  }
+
+  function fireAttack({x,y,ox,oy,s,u,a,time,card},big) {
+    const d=x>ox?1:-1
+    if(card.name==='喷火枪') {
+      const angle=Math.atan2(y-oy,x-ox)+Math.PI/2
+      const size=Math.hypot(x-ox,y-oy)
+      for(let i=0;i<3;i++){
+        const spread=(i-1)*.055
+        const life=ease(4*u)*(1-ease(a*1.83))
+        const len=size*(.18+.98*u)*(1-ease(a*1.85))
+        flame(ctx,ox+size*d*u*.025,oy,s*(.25+i*.06),len,time*1.62+i*.4,life,angle+spread)
+      }
+    } else if (!a) {
+      const px=mix(ox,x,u*u), py=mix(oy,y,u)-sin(u*PI)*s*.28
+      ctx.save()
+      ctx.translate(px,py);ctx.rotate(d*(u*5.2-1.05))
+      const r=s*(.22+.15*sin(u*PI))
+      ctx.fillStyle='#44241c';ctx.fillRect(-.045*r,-.52*r,.09*r,r)
+      ctx.fillStyle='#c39358';ctx.fillRect(-.028*r,-.52*r,.024*r,r)
+      for(let i=0;i<5;i++){
+        ctx.fillStyle=i%2?'#662611':'#e2802c'
+        ctx.fillRect(-.074*r,r*(-.57+i*.044),r*.148,.041*r)
+      }
+      ctx.restore()
+      const fx=px+sin(d*(u*5.2-1.05))*.49*r, fy=py-cos(u*5.2-1.05)*.49*r
+      glow(fx,fy,r*.63,'#ff6d1c',.64)
+      flame(ctx,fx,fy,r*.65,r*1.24,time*1.45,1,-d*u)
+    }
+    if(a>0) ignition(x,y,s*(big?1:.82),time,a,d,big)
+  }
+
+  function projectile(pose) {
+    const {x,y,ox,oy,s,u,a,time,card,result}=pose
     const bomb=['炸弹','手榴弹','水雷'].includes(card.name)
     const bottle=card.name==='燃烧弹'
     const big=result.combos?.some(c => c.key==='blast') || card.value>=5
     const d=x>ox?1:-1
+    if (card.name==='喷火枪' || card.name==='火棒') return fireAttack(pose,big)
     const pos=p=>[mix(ox,x,p**1.42),mix(oy,y,p)-sin(p*PI)*s*(bomb||bottle?.28:.1)]
     const [px,py]=pos(u)
     if (!a) {
-      for(let j=9;j>=0;j--) {
-        const p=u-j*.024
-        if (p<0) continue
-        const [xx,yy]=pos(p)
-        const hot=1-j/10
-        glow(xx,yy,s*.22,'#e55812',hot*.6)
-        if(!bomb) layer('embers',1,xx,yy,s*(.32+.3*hot),d<0?PI:0,hot,.82)
+      if(!bomb && !bottle){
+        flame(ctx,px,py,s*.32,s*.45,time*2,.93,-d*PI*.46)
+        glow(px,py,s*.13,'#ffb556',.8)
       }
       if(bomb || bottle) {
         const r=s*(.05+.074*sin(u*PI)+u*.04)
@@ -194,7 +251,10 @@ export function choreography(ctx, fx, imageFor) {
           path('M-.43 .12 H.46 V.8 H-.43Z','#e7b56b')
           path('M0 .18 L.22 .46 L0 .74 L-.22 .46Z','#9c210a')
           path('M-.39 -.09 L-.28 -.21 L-.29 .94 L-.36 .97Z','#fff9caad')
-          layer('blast',0,.04,-1.36,2.4,u,1)
+          path('M-.11 -1.12 L-.09 -1.45 L.14 -1.52 L.13 -1.04Z','#3a2015')
+          const backdraft=-d*(5.1*u-.96)-d*(.28+.89*u)
+          flame(ctx,.02,-1.35,1.34,2.06,time*1.84,1,backdraft)
+          glow(.02,-1.32,1.34,'#ff651c',.55)
         } else {
           const iron=ctx.createRadialGradient(-.39,-.52,.03,-.22,-.32,1.39)
           ;['#e7e4d1','#686670','#28232f','#120f13','#450d08','#ffbc48'].forEach((c,i)=>iron.addColorStop(i/5,c))
@@ -211,22 +271,24 @@ export function choreography(ctx, fx, imageFor) {
           }
         }
         ctx.restore()
-      } else layer('blast',0,px,py,s*.57,u*tau,1)
+      } else layer('blast',0,px,py,s*.33,u*tau,.85)
       return
     }
-    const r=s*(big?1.09:.73)
+    if(bottle || big || card.tags.includes('火')) ignition(x,y,s,time,a,d,big)
+    if(bottle && !big) return
+    const r=s*(big?.88:.68)
     shockwave(x,y,r,a,'#ffd969')
-    glow(x,y,r*1.32,'#ff7a26',1-ease(a*2.2))
-    for(let i=0;i<8;i++) {
+    glow(x,y,r*.66,'#ff7a26',.74*(1-ease(a*3)))
+    for(let i=0;i<4;i++) {
       const p=clamp((a-rand(i)*.14)*1.17)
       if (!p) continue
       const dx=cos(i*2.4)*r*out(p)*.48, dy=sin(i*2.4)*r*out(p)*.34-r*.32*p*p
       glow(x+dx,y+dy,r*.44,'#2b1917',sin(p*PI))
-      layer('blast',i%2?3:1,x+dx,y+dy,r*(.26+out(p)*.55),i+p*.45,sin(PI*sqrt(p))*.97)
+      layer('blast',i%2?3:1,x+dx,y+dy,r*(.26+out(p)*.55),i+p*.45,sin(PI*sqrt(p))*.68)
     }
     layer('embers',3,x,y+r*.093,r*(.52+out(a)*1.7),0,1-ease(a*1.47),.62)
-    layer('blast',0,x,y,r*(.64+out(a)*1.09),0,1-ease(a*2.68))
-    debris(x,y,r,a,big?128:78,'#ffcb64',1.16)
+    layer('blast',0,x,y,r*(.39+out(a)*.7),0,1-ease(a*3.5))
+    debris(x,y,r,a,big?50:31,'#ffcb64',1.16)
   }
 
   function shot({x,y,ox,oy,u,a,s,card}) {
@@ -503,27 +565,24 @@ export function choreography(ctx, fx, imageFor) {
   }
 
   function restore({x,y,s,time,u,a}) {
-    const tint='#77ffc6'
-    const alpha=ease(u*3)*(1-ease((a-.4)*1.67))
-    glow(x,y,s*.52,tint,alpha*.49)
-    ctx.save()
-    ctx.globalAlpha=alpha
-    mandala(x,y+s*.28,s*.37*out(u),time*2,.23,tint)
-    ctx.shadowColor=tint;ctx.shadowBlur=6
-    for(let i=0;i<31;i++) {
-      const p=(time*1.28+rand(i))%1
-      const angle=i+time*6+p*4, r=s*(.26+.1*cos(i+p*3))
-      const px=x+r*cos(angle),py=y+s*(.42-.95*p+.086*sin(angle))
-      ctx.save();ctx.translate(px,py);ctx.rotate(angle)
-      ctx.globalAlpha=alpha*sin(PI*p)
-      const l=s*.064*(.4+rand(i+90))
-      ctx.scale(l,l*(.75+.25*sin(angle)))
-      path('M-.65 0 Q-.1 -.56 .65 0 Q.1 .46 -.65 0',i%3?tint:'#fffdc4')
-      path('M-.65 0 L.65 0 Q.1 .46 -.65 0','#15835a')
+    const life=ease(u*3.5)*(1-ease((a-.5)*2))
+    glow(x,y,s*.36,'#76efac',life*.12)
+    for(let i=0;i<8;i++) {
+      const t=clamp((time-.036*i)/.72)
+      if (!t || t>=1) continue
+      const dx=(i%2?-1:1)*(.135+.11*rand(i+3))+.02*sin(t*4+i)
+      const dy=.29-t*.57-.12*rand(i+11)
+      const r=(.015+.017*rand(i+1))*s
+      ctx.save()
+      ctx.translate(x+dx*s,y+dy*s)
+      ctx.globalAlpha=life*sin(PI*t)*.92
+      ctx.shadowColor='#186347';ctx.shadowBlur=3
+      ctx.lineWidth=Math.max(2,r*.46)
+      ctx.lineCap='round';ctx.strokeStyle='#b8ffda'
+      ctx.beginPath();ctx.moveTo(-r,0);ctx.lineTo(r,0);ctx.moveTo(0,-r);ctx.lineTo(0,r)
+      ctx.stroke()
       ctx.restore()
     }
-    ctx.restore()
-    shockwave(x,y,s,a,tint)
   }
 
   function paper({x,y,s,u,a,time,w,h,result}) {
