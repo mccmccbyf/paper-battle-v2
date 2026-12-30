@@ -1,3 +1,4 @@
+import { flame, brazier } from './fire.js'
 // 远景与招式独立绘制。远景限帧，出牌后只在演出期间绘制前景。
 const sin = Math.sin, cos = Math.cos, tau = Math.PI * 2
 const noise = i => Math.abs(sin(i * 128.23 + 34) * 3917.21) % 1
@@ -24,10 +25,9 @@ function glow(ctx,x,y,rx,ry,color) {
   ctx.restore()
 }
 
-// 将多尺度噪声烘到一张可循环的热流图。每帧按不同速度向上采样两层，
-// 用热量查色表，底部黄白，边缘暗红。低分辨率缓冲经双线性过滤放大。
-let heatMap
-function flameField() {
+// 多尺度噪声驱动海面的远近波峰。
+let waveMap
+function waveField() {
   const field = new Float32Array(512 * 512)
   for (let pitch = 64; pitch >= 2; pitch /= 2) {
     const n = 512 / pitch, amp = (pitch / 64) ** .58
@@ -48,36 +48,20 @@ function flameField() {
   return { layer, field, ink, frame: ink.createImageData(layer.width, layer.height) }
 }
 
-function fire(ctx,w,h,t,scale) {
-  const { layer, field, ink, frame } = heatMap ??= flameField()
-  const a = Math.floor(t * 97), b = Math.floor(t * 140)
-  const buffer = frame.data
-  let i = 0
-  for (let y = 0; y < layer.height; y++) {
-    const rise = y / layer.height
-    const row = ((y + a) & 511) * 512
-    const turbulent = ((y * 2 + b) & 511) * 512
-    const wind = 11 * sin(y*.068 + 2*t)
-    for (let x = 0; x < layer.width; x++) {
-      const n = field[turbulent + (x * 3 & 511)]
-      const heat = rise * 1.28 - .53 + field[row + ((x * 2 + wind + n*22) & 511)] * .78 + n*.35
-      buffer[i++] = 60 + heat * 480
-      buffer[i++] = heat * heat * 282
-      buffer[i++] = 5 + heat ** 4 * 95
-      buffer[i++] = Math.max(0,Math.min(230,heat*411)) * Math.min(1,rise*3)
-    }
+// Flames emerge from small vents at the edges, leaving the fighters visible.
+function vents(ctx,w,h,t,flare=0) {
+  for(let i=0;i<8;i++) {
+    const side=i%2, reach=[.012,.096,.19,.34][i>>1]
+    const x=w*(side?1-reach:reach)
+    const height=h*(.32-reach*.62)*(.7+.32*noise(i+79)+.56*flare)
+    const r=height*(.95+.12*sin(t*3+i))
+    glow(ctx,x,h,r*.75,r*.6,'#ff490751')
+    flame(ctx,x,h+3,r,height,t*(.69+.22*noise(i+7))+i*.78,.75,side?-.15:.15)
   }
-  ink.putImageData(frame,0,0)
-  ctx.save()
-  ctx.globalCompositeOperation = 'screen'
-  ctx.drawImage(layer,0,h*(1-scale),w,h*scale)
-  ctx.restore()
 }
 
-// Perspective makes the distant crests finer and closer together. The same
-// coherent noise used for the fire is sampled as a moving height field here.
 function sea(ctx,w,h,t) {
-  const {layer,field,ink,frame}=heatMap??=flameField()
+  const {layer,field,ink,frame}=waveMap??=waveField()
   const data=frame.data, drift=Math.floor(t*17), tide=Math.floor(t*29)
   let offset=0
   for(let row=0;row<layer.height;row++) {
@@ -133,7 +117,7 @@ function wind(ctx,w,h,t) {
 }
 
 function landscape(ctx,w,h,t,key) {
-  if (key === 'abyss') fire(ctx,w,h,t,.48)
+  if (key === 'abyss') vents(ctx,w,h,t)
   if (key === 'sea') sea(ctx,w,h,t)
   if (key === 'peak') wind(ctx,w,h,t)
   if (key === 'orbit') {
@@ -188,13 +172,14 @@ function landscape(ctx,w,h,t,key) {
   }
 }
 
-export function startLandscape(canvas, enabled) {
+export function startLandscape(canvas, enabled, hearth) {
   let key, last = 0, frame
   const draw = ms => {
     if (!enabled()) { fit(canvas,1); return }
     if (ms - last > 50) {
       last = ms
       landscape(...fit(canvas,1), ms / 1000, key)
+      brazier(hearth,ms/1000)
     }
     frame = requestAnimationFrame(draw)
   }
@@ -293,11 +278,8 @@ export function playReaction(canvas,effect,ev,point,impact) {
     ctx.fillRect(0,0,w,h)
     if(effect==='trap') eyes(ctx,w,h,t)
     if(effect==='mech'||effect==='shock') lightning(ctx,w,h,t,point,impact)
-    if(effect==='blast'||ev.realm==='abyss') {
-      const flare=clamp(a*4)
-      glow(ctx,x,y,w*.48,h*.75,'#ff5e15be')
-      fire(ctx,w,h,t*4,.15+flare*.69)
-    }
+    if(ev.realm==='abyss') vents(ctx,w,h,t*2.6,1.2*sin(t*Math.PI))
+    if(effect==='blast' && a>0) glow(ctx,x,y,h*.56,h*.49,'#ff521841')
     if(effect==='beast' && a>0) {
       const n=Math.min(4,ev.combos.find(c=>c.key==='beast').count)
       const size=Math.min(w*.32,h*.64)*point.scale

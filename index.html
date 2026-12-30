@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <link rel="icon" href="data:,">
-<title>纸上风云 · 万象交锋 V2.3</title>
+<title>纸上风云 · 万象交锋 V2.4</title>
 <link rel="stylesheet" href="styles/base.css">
 <link rel="stylesheet" href="styles/v2.css">
 <link rel="stylesheet" href="styles/battle.css">
@@ -41,14 +41,13 @@
     <div id="handCount" class="ornament"></div>
     <div id="stock">
       <button id="furnace" data-act="furnace" data-tip="燃纸 · 每回合一次｜把手牌拖到火炉里，或先选牌再点火炉，获得 1 墨力和 1 护盾。">
-        <svg viewBox="0 0 128 128" aria-hidden="true">
+        <div class="bowl"><svg viewBox="0 0 128 128" aria-hidden="true">
           <defs>
             <linearGradient id="bronze">
               <stop stop-color="#2e1b15"/><stop offset=".16" stop-color="#c78c48"/><stop offset=".26" stop-color="#704428"/>
               <stop offset=".4" stop-color="#263434"/><stop offset=".69" stop-color="#171a20"/><stop offset=".86" stop-color="#824727"/><stop offset="1" stop-color="#281a12"/>
             </linearGradient>
             <linearGradient id="rim"><stop stop-color="#6b3c1b"/><stop offset=".3" stop-color="#ffdf8c"/><stop offset=".6" stop-color="#bd743e"/><stop offset=".92" stop-color="#ffcc74"/><stop offset="1" stop-color="#6b3c1b"/></linearGradient>
-            <linearGradient id="blaze" x2="0" y2="1"><stop stop-color="#f34115"/><stop offset=".48" stop-color="#ff7b13"/><stop offset="1" stop-color="#fff59c"/></linearGradient>
             <path id="handle" d="M25 76Q6 74 5 54L15 60Q8 45 15 39L20 51 30 55 29 60 18 58Q14 63 26 67Z"/>
           </defs>
           <ellipse cx="64" cy="118" rx="46" ry="7" fill="#05080bb0"/>
@@ -61,13 +60,10 @@
           </g>
           <g class="coals">
             <ellipse cx="64" cy="57" rx="35" ry="6" fill="#ff7015"/>
-            <path class="flame" fill="url(#blaze)" d="M39 59C25 41 46 39 38 26Q51 31 48 43C68 28 50 17 69 3Q65 11 79 26L82 40Q90 37 87 24C105 39 83 49 92 56Q66 66 39 59Z"/>
-            <path class="wick" fill="#ffe464" d="M46 59Q37 50 47 44Q45 52 55 49Q50 39 67 24C64 44 79 37 77 52L85 45Q87 61 70 61Z"/>
-            <path fill="#fffadc" d="M52 60Q61 51 65 40Q76 54 71 61Z"/>
           </g>
           <path d="M64 74 83 90 64 107 45 90Z" fill="#351b15" stroke="url(#rim)" stroke-width="2"/>
           <path d="M29 83 40 85 43 91 35 91M99 83 88 85 85 91 93 91M64 79 64 90 56 91 64 99 72 91 69 88" fill="none" stroke="#ffca68" stroke-width="2"/>
-        </svg>
+        </svg><canvas id="hearth" width="256" height="130" aria-hidden="true"></canvas></div>
         <span><strong>燃纸</strong><small>墨 +1 · 盾 +1</small></span>
       </button>
     </div>

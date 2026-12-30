@@ -1,4 +1,5 @@
-/* 纸上风云 V2.0 主入口：整合深度对战、肉鸽远征、视觉渲染与交互 */
+/* 纸上风云 · 战斗、远征与交互 */
+import { postMove } from './dispatch.js'
 import { Records, Demo, Realms, Relics, RedPenUpgrades } from './data.js'
 import { practice, lessons, statuses, inkHelp, cardHint, trapHelp } from './guide.js'
 import { startLandscape, playReaction, stopReaction } from './scenes.js'
@@ -6,6 +7,7 @@ import { DuelV2, roleOf, cardDef, isAttack, round1, fmtNum, isMech, comboRules }
 import { Expedition } from './expedition.js'
 import { cues, createBattleAudio, battleStage } from './audio.js'
 import { createBattleEffects } from './vfx.js'
+import { loadFlames } from './fire.js'
 import { hitNumber } from './numbers.js'
 import { createCardDragSystem } from './drag.js'
 import { createNetSession } from './net.js'
@@ -92,7 +94,8 @@ const storageKey = 'paper-battle.v20'
 const read = k => { try { return JSON.parse(localStorage.getItem(k)) } catch { return null } }
 const save = (k, obj) => { try { localStorage.setItem(k, JSON.stringify(obj)) } catch {} }
 
-let prefs = { music: true, sound: true, motion: true, speed: 1, ...read('paper-prefs-v2') }
+const playRate = 1.16
+let prefs = { music: true, sound: true, motion: true, ...read('paper-prefs-v2') }
 let expedition = Expedition.load()
 let game = (() => {
   const saved = read(storageKey)
@@ -106,7 +109,8 @@ const battleAudio = createBattleAudio()
 const battleEffects = createBattleEffects($('battleFx'), imageFor)
 const modal = $('modal')
 const net = createNetSession()
-const terrain = startLandscape($('weather'), motionOn)
+loadFlames(imageFor)
+const terrain = startLandscape($('weather'), motionOn, $('hearth'))
 let lastMove = null, lastGame = null
 
 let netState = { active: false, role: null, mySeat: 0, roomCode: '', inviteUrl: '', status: '未联机', ping: null }
@@ -196,7 +200,7 @@ function handlePeerMessage(msg) {
   }
 }
 
-let selected = null, flash = null, timer, playback, selection = [], mode = '', tab = '战斗卡', filter = '全部', setup = { count: 2, scene: 'peak' }, chosenAs = null
+let selected = null, flash = null, timer, playback, selection = [], mode = '', tab = '战斗卡', filter = '全部', setup = { count: 2 }, chosenAs = null
 let campUpgradeTarget = null, campUpgradeChoices = []
 let draftState = null
 let pvpDraft = { hostHero: null, guestHero: null, scene: 'peak' }
@@ -211,9 +215,11 @@ function drawThreeHeroes(exclude = []) {
   return pool.slice(0, 3)
 }
 
+const randomScene = () => Realms[Math.floor(Math.random() * Realms.length)].key
+
 function startPvpDraft() {
   stopDraftRetry()
-  const scene = Realms[Math.floor(Math.random() * Realms.length)].key
+  const scene = randomScene()
   const hostOpts = drawThreeHeroes()
   const guestOpts = drawThreeHeroes(hostOpts)
   pvpDraft = { hostHero: null, guestHero: null, guestOpts, scene }
@@ -272,7 +278,7 @@ function openDraftPanel() {
 
   const headerNote = isExp
     ? `<div class="draft-realm-banner"><img src="${sceneImage('forest')}" alt=""><div><b>🗺️ 纸上远征 · 随机三选一</b><small>挑选 1 位英雄出征，附带 10 张专属初始牌组 + 1 件随机遗物，连闯 5 关挑战终极首领！</small></div></div>`
-    : `<div class="draft-realm-banner"><img src="${sceneImage(rInfo.key)}" alt=""><div><b>开局空间：${rInfo.name} · 【${rInfo.law}】</b><small>${rInfo.lawDesc} — 挑一位最契合当前法则的英雄出战！</small></div></div>`
+    : `<div class="draft-realm-banner"><img src="${sceneImage(rInfo.key)}" alt=""><div><b>随机战场 · ${rInfo.name} · ${rInfo.law}</b><small>${rInfo.lawDesc}</small></div></div>`
 
   const footerBtns = `
     <div class="row between" style="margin-top:8px">
@@ -354,10 +360,9 @@ function syncNav() {
     action('welcome', '<span>对战模式</span>', 'attack', 'modes') +
     action('practice', '<span>练习场</span>', 'skill', 'training') +
     (netState.active ? action('pvp', '<span>联机' + pingBadge() + '</span>') : '') +
-    action('speed', `<span>${prefs.speed === .7 ? '慢速' : prefs.speed === 1 ? '正常' : '快速'} ▾</span>`, '', 'speed', 'data-tip="演出速度｜点击切换慢速、正常、快速。左侧出牌播报会停留约 3 秒。"') +
     action('library', '<span>图鉴</span>', 'book', 'library', 'aria-label="图鉴"') +
     action('history', '<span>战报</span>', 'log', 'logs', 'aria-label="战报"') +
-    action('help', '<span>玩法</span>', 'help', 'rules', 'aria-label="玩法"') +
+    action('help', '<span>玩法与连招</span>', 'help', 'rules', 'aria-label="玩法与连招"') +
     action('audio', '', enabled ? 'volume' : 'mute', 'audio', `title="${enabled ? '静音' : '开启声音'}"`)
 }
 
@@ -421,7 +426,9 @@ function renderPlayer(p, i) {
     x.name + (x.badge ? ' ' + x.badge : ''), '', 'condition ' + x.hue,
     `data-tip="${heroName(i)} · ${x.name} ${x.badge}｜${x.detail}"`))
 
-  el.classList.toggle('active', game.active === i && !p.dead)
+  const active = game.phase !== 'over' && game.active === i && !p.dead
+  el.classList.toggle('active', active)
+  el.setAttribute('aria-current', active ? 'step' : 'false')
   el.classList.toggle('fallen', p.dead && !delta)
   el.style.setProperty('--prior', priorPct + '%')
   el.innerHTML =
@@ -575,64 +582,6 @@ function describeMove(ev) {
   return { title, cards, line, note, effect, who }
 }
 
-// Each entry has its own wall-clock lifetime. Neither the animation speed nor
-// a second play should shorten a message or delay the next legal action.
-function announce(side, name, art, verb) {
-  const mine = side === mySeat()
-  const enemy = game.players[side].team !== game.players[mySeat()].team
-  const item = document.createElement('div')
-  item.className = 'dispatch ' + (enemy ? 'foe' : mine ? 'self' : 'ally')
-  if (art != null) {
-    const thumb = new Image()
-    thumb.src = imageFor('art' + art)
-    thumb.alt = ''
-    item.append(thumb)
-  }
-  const body = document.createElement('div')
-  const by = document.createElement('small')
-  const label = document.createElement('strong')
-  const result = document.createElement('span')
-  by.textContent = (mine ? '你' : enemy ? '对手' : '队友') + ' · ' + heroName(side) + ' ' + verb
-  label.textContent = name
-  body.append(by, label, result)
-  item.append(body)
-  $('feed').prepend(item)
-  setTimeout(() => item.classList.add('fading'), 2690)
-  setTimeout(() => item.remove(), 3000)
-  return result
-}
-
-function announceMove(ev) {
-  const card = Demo.cards[ev.card]
-  const proxy = ev.from && ev.from !== ev.card
-  const verb = ev.tick ? '结算' : ev.landed ? '命中' : ev.charging ? '蓄力'
-    : ev.skill === 'craft' ? '制造' : ev.skill ? '发动' : proxy ? '使用' + ev.from
-      : card?.slot ? '装备' : card ? '打出' : '触发'
-  // A face-down card stays unnamed until the counter actually triggers.
-  const name = ev.burned || ev.tick || ev.card || skillTitles[ev.skill] || lastMove.title
-  const detail = announce(ev.source, name, (card || Demo.cards[ev.burned])?.art, ev.burned ? '燃纸' : verb)
-  return () => {
-    if (ev.trap) {
-      announce(ev.target, ev.trap, Demo.cards[ev.trap]?.art, '触发暗置')
-      return
-    }
-    const delta = round1(ev.after?.[ev.target] - ev.before?.[ev.target])
-    if (ev.seal) detail.textContent = heroName(ev.target) + ' 禁用' + ev.seal + '牌'
-    else if (ev.skill === 'burn') detail.textContent = '墨 +1 · 盾 +1'
-    else if (ev.removed) detail.textContent = '拆掉' + ev.removed
-    else if (card?.kind === 'dot') detail.textContent = '每回合 −' + (game.players[ev.target].marks.vuln ? 2 : 1) + ' 血 × 3'
-    else if (ev.charging) detail.textContent = '已锁定'
-    else if (ev.negated) detail.textContent = '未命中'
-    else if (ev.overclock) detail.textContent = '超频 +1 墨'
-    else if (ev.realm && !ev.tick) detail.textContent = ev.slot === 'neutral' ? '中立' : '全队攻 +1'
-    else if (ev.combos?.length) detail.textContent = '连招 +' + ev.combos.reduce((n,c) => n + c.bonus, 0)
-    else if (delta) detail.textContent = (delta > 0 ? '+' : '') + fmtNum(delta) + ' 血'
-    else if (ev.blocked) detail.textContent = '已格挡'
-    else if (ev.drawn) detail.textContent = '+' + ev.drawn + ' 张'
-    else if (card?.slot === 'weapon') detail.textContent = '攻击 +' + card.value
-  }
-}
-
 function pairBonus(o) {
   if (o.key === 'beast') {
     const n = game.current.beastsPlayed
@@ -690,7 +639,7 @@ function cueFor(ev) {
   const cue = cues[c?.art] || { duration: 1000, impact: .35, hold: 300, sound: 'shift' }
   if (ev.trap || ev.overclock || c?.kind === 'realm') return { ...cue, duration: 3000, impact: .4 }
   if (ev.charging) return { ...cue, duration: 2230, impact: .46, sound: 'shift' }
-  if (ev.skill === 'burn') return { ...cue, duration: 2160, impact: .48 }
+  if (ev.skill === 'burn') return { ...cue, duration: 2520, impact: .47 }
   if (ev.skill === 'seal') return { ...cue, duration: 2570, impact: .32 }
   if (c?.kind === 'dot') return { ...cue, duration: 2800, impact: .42 }
   if (c?.name === '暴风雨') return { ...cue, duration: 1950, impact: .43 }
@@ -706,7 +655,7 @@ function cueFor(ev) {
 // Finish automatically on the last frame. Reading the feed never holds a turn.
 function durationFor(ev) {
   const duration = cueFor(ev).duration
-  return (motionOn() ? duration : Math.min(900, duration)) / prefs.speed
+  return (motionOn() ? duration : Math.min(900, duration)) / playRate
 }
 
 function checkHandOverflow() {
@@ -751,11 +700,9 @@ function paint() {
 
   const over = game.phase === 'over', waiting = !isMyTurn()
   const orbs = Array.from({ length: Math.max(p.maxAp, p.ap) }, (_, idx) => `<i class="ap-orb ${idx < p.ap ? 'full' : ''}"></i>`).join('')
-  const comboTxt = p.seal === '攻击' ? '攻击已封印' : p.beastsPlayed && isMyTurn() ? '下张生物 +' + 2 * p.beastsPlayed : '连招手册'
   $('commands').innerHTML =
     skillControl(p) +
     action('ink', `<span>墨力</span><div class="ap-orbs">${orbs}</div><span>${p.ap}/${p.maxAp}</span>`, '', 'ap-bar', `data-tip="墨力 · 出牌的能量｜${inkHelp}"`) +
-    action('help', comboTxt, 'book', 'attacks') +
     action(over ? (game.mode === 'expedition' ? 'expContinue' : netState.active ? 'pvp' : 'setup') : 'end',
       over ? (game.mode === 'expedition' ? '结算远征' : '再来一局') : waiting ? (netState.active ? '等待对手' : '电脑思考') : game.excess ? '回合末弃牌' : '结束回合' + icon('next'),
       '', 'brush end', !over && (waiting || game.phase !== 'play' || flash) ? 'disabled' : '') +
@@ -989,8 +936,7 @@ function skillPanel() {
 function setupPanel() {
   panel('自由对战',
     `<div class="row">${[2, 4].map(n => action('count:' + n, n === 4 ? '四人组队 · 2 对 2' : '双人单挑 · 1 对 1', '', 'pill' + (setup.count === n ? ' on' : ''))).join('')}</div>
-     <p>选一名角色，打倒所有对手获胜。先手有 2 墨，其他人有 3 墨。拖牌瞄准对手或装备，拖进左下方火炉燃纸。</p>
-     <label>开局空间　<select id="initialMap">${Realms.map(r => `<option value="${r.key}" ${r.key === setup.scene ? 'selected' : ''}>${r.name} · ${r.law}</option>`).join('')}</select></label>
+     <p>开局随机抽取一个战场。选将时可以看到场地效果。拖牌瞄准对手或装备，拖进左下角火炉燃纸。</p>
      <div class="row between"><small>顶部「对战模式」可切换玩法</small>${action('start', '抽取角色开战', '', 'brush')}</div>`)
 }
 
@@ -1056,12 +1002,12 @@ function show(name, arg) {
     }
     case 'help': {
       const entries = [
-        ['先看右上角', '出牌要花墨力，点手牌或拖给目标。每回合摸 3 张，结束时多于 8 张要弃掉。击倒所有对手就赢。'],
+        ['出牌与墨力', '手牌右上角标的是墨力消耗。拖攻击牌到对方身上，或先选牌再点目标。拖牌进左下角火炉可换 1 墨和 1 护盾，每回合一次。每回合摸 3 张，结束时多于 8 张要弃掉。击倒所有对手就赢。'],
         ['能一起打的牌会亮起', '选牌后点「一起打」，或逐张打出。每一击单独计算防御和暗置，目标倒下就停止。'],
         ...Object.values(comboRules).map(r => [r.title, r.hint]),
         ['防具和护盾', '防具先挡，护盾再挡，剩下才扣血。把攻击牌拖到敌方装备图标上，瞄准后松手就能单独攻击它。'],
         ['暗置和蓄力', '暗置最多两张，挨打时自动翻开一张。蓄力攻击下回合落地，可用梦游、麻醉剂或拦截导弹打断。'],
-        ['看不懂时', '点人物身边的图标或血条下的状态，点顶部场地看法则。左侧显示出牌播报。点顶部「战报」可回看上一招和详细结算。']
+        ['查看战况', '当前行动的角色会向前一步。点角色身边的道具、状态或顶部场地查看规则。左侧显示最近两次出牌，点「战报」可回看详细结算。']
       ]
       panel('玩法与连招', action('practice', '去练一招', 'skill', 'pill on') + entries.map(([h, t]) => `<h3>${h}</h3><p>${t}</p>`).join(''))
       break
@@ -1092,7 +1038,7 @@ function show(name, arg) {
     }
     case 'setup':
       if (netState.active) { net.close(); netState = { active: false, role: null, mySeat: 0, roomCode: '', inviteUrl: '', status: '未联机' }; syncNav() }
-      setup = { count: game.players.length === 4 ? 4 : 2, scene: game.initial }
+      setup = { count: game.players.length === 4 ? 4 : 2 }
       setupPanel()
       break
     case 'pvp':
@@ -1242,12 +1188,12 @@ function camera(ev, cue, point, origin, card) {
     const k = power ? 1 : .45
     animateShot(document.querySelector('.arena'), [[0,0],[8,-4],[-6,3],[3,-2],[-2,1],[0,0]].map(([x,y]) => ({ translate:x*k+'px '+y*k+'px' })), 325, at)
   }
-  if (power || ev.charging || ev.skill) {
+  if ((power || ev.charging || ev.skill) && ev.skill !== 'burn') {
     const legend = $('legend')
     legend.textContent = ev.trap ? '暗置触发' : ev.seal ? '禁用' + ev.seal + '牌' : lastMove.title
-    if (ev.seal || ev.skill === 'burn') {
+    if (ev.seal) {
       const caption = document.createElement('small')
-      caption.textContent = ev.seal ? heroName(ev.target) + ' · 持续一个行动回合' : '墨力 +1　护盾 +1'
+      caption.textContent = heroName(ev.target) + ' · 持续一个行动回合'
       legend.append(caption)
     }
     legend.dataset.kind = lastMove.effect
@@ -1300,7 +1246,7 @@ function stageStatuses(previous) {
 
 function startPlayback(ev, previous) {
   const cue = cueFor(ev), card = Demo.cards[ev.card]
-  const moving = motionOn(), speed = prefs.speed
+  const moving = motionOn(), speed = playRate
   const point = position(ev.target), origin = position(ev.source)
   const state = playback = {
     animations: [], total: durationFor(ev) * speed, elapsed: 0, epoch: performance.now(), frame: 0
@@ -1317,7 +1263,7 @@ function startPlayback(ev, previous) {
       gear.classList.add('aimed')
     }
   }
-  const updateNotice = announceMove(ev)
+  const updateNotice = postMove($('feed'),game,mySeat(),ev,skillTitles,imageFor)
   if (moving) camera(ev, cue, point, origin, card)
   const wide = ['acid','sacrifice','medics'].includes(card?.kind)
   const targets = moving && wide ? game.players.flatMap((p,i) => {
@@ -1390,7 +1336,7 @@ function schedule() {
   } else if (game.phase === 'over') show('over')
   else if (netState.active) {
     if (isMyDecision() && game.phase !== 'play') decision()
-  } else if (game.actor !== 0) timer = setTimeout(() => advance(game.aiStep()), 480 / prefs.speed)
+  } else if (game.actor !== 0) timer = setTimeout(() => advance(game.aiStep()), 425)
   else if (game.phase !== 'play') decision()
 }
 
@@ -1435,11 +1381,6 @@ function act(key) {
       else commit(game.startCombo(ids, side))
       break
     }
-    case 'speed':
-      prefs.speed = prefs.speed === 1 ? .7 : prefs.speed === .7 ? 2 : 1
-      save('paper-prefs-v2', prefs)
-      syncNav()
-      break
     case 'audio': {
       const enable = !(prefs.music || prefs.sound)
       prefs.music = enable; prefs.sound = enable
@@ -1453,7 +1394,7 @@ function act(key) {
       net.close()
       netState = { active: false, role: null, mySeat: 0, roomCode: '', inviteUrl: '', status: '未联机' }
       syncNav()
-      draftState = { context: 'duel', count: setup.count || 2, scene: setup.scene || 'peak', options: drawThreeHeroes(), rerolls: 1 }
+      draftState = { context: 'duel', count: setup.count || 2, scene: randomScene(), options: drawThreeHeroes(), rerolls: 1 }
       openDraftPanel()
       break
     case 'draftReroll':
@@ -1742,7 +1683,6 @@ document.addEventListener('click', e => {
   if (e.target === modal && !['choices', 'expedition'].includes(mode)) closePanel()
 })
 modal.addEventListener('cancel', e => { e.preventDefault(); if (mode !== 'choices') closePanel() })
-modal.addEventListener('change', e => { if (e.target.id === 'initialMap') setup.scene = e.target.value })
 document.addEventListener('keydown', e => {
   if (modal.open || !isMyTurn() || flash || game.phase !== 'play') return
   if (e.key === 'Escape') act('cancel')

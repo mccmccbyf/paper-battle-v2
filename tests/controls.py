@@ -49,6 +49,9 @@ def check(browser, url, touch):
 
     # Freeze game time. A cancellation followed by a new press must work in the
     # same millisecond, without the old global click suppression window.
+    assert not page.locator('[data-act="speed"]').count()
+    assert page.locator('[data-act="help"]').count() == 1
+    assert '玩法与连招' in page.locator('#nav').inner_text()
     press('#nav .training')
     press('[data-act="lesson:siege"]')
     knife = '#hand .card:has-text("菜刀")'
@@ -61,16 +64,23 @@ def check(browser, url, touch):
     press('.preview .cancel')
     assert page.locator('.preview').count() == 0
     drag(knife, weapon)
-    page.clock.fast_forward(3300)
+    page.clock.fast_forward(850)
+    assert '拆掉长矛' in page.locator('#feed').inner_text()
+    page.clock.fast_forward(2450)
     assert page.locator(weapon).count() == 0
     assert page.locator('#p1 .gearIcon.shield b').inner_text() == '3'
     assert page.locator('#p1 .hp strong:visible').inner_text() == '40'
     drag('#hand .card:has-text("草莓")', '#furnace')
     page.clock.fast_forward(1100)
-    assert '草莓' in page.locator('#feed').inner_text()
+    assert page.locator('#feed .dispatch strong').all_text_contents() == ['草莓', '菜刀']
+    assert '墨力 +1' in page.locator('#feed').inner_text()
+    assert not page.locator('#legend').text_content()
     assert page.locator('#furnace').is_disabled()
     page.clock.fast_forward(2500)
+    assert page.locator('#feed .dispatch strong').all_text_contents() == ['草莓']
+    assert page.locator('#p0[aria-current="step"]').count() == 1
     press('#commands .end')
+    assert page.locator('#p1[aria-current="step"]').count() == 1
     for _ in range(40):
         page.clock.fast_forward(4200)
         if page.locator('#commands .end:enabled').count():
@@ -79,6 +89,26 @@ def check(browser, url, touch):
     press('#hand button')
     press('.preview .cancel')
     assert page.locator('.preview').count() == 0
+    # Rerolling the draft changes the options, but keeps the announced map.
+    def choose(key):
+        page.locator('[data-act="' + key + '"]').first.evaluate('e => e.click()')
+
+    choose('welcome')
+    choose('setup')
+    choose('count:4')
+    assert not page.locator('#initialMap').count()
+    choose('start')
+    banner = page.locator('.draft-realm-banner b').inner_text()
+    choose('draftReroll')
+    assert page.locator('.draft-realm-banner b').inner_text() == banner
+    page.locator('[data-act^="draftPick:"]:not([data-act="draftPick:20"])').first.evaluate('e => e.click()')
+    page.clock.fast_forward(80)
+    assert page.locator('#location').inner_text().strip().split(' · ')[0] in banner
+    assert page.locator('.fighter:visible').count() == 4
+    assert page.locator('.fighter[aria-current="step"]').count() == 1
+    for i in range(4):
+        page.locator('#p%d .figure[src]' % i).wait_for(state='attached', timeout=12000)
+        assert page.locator('#p%d .figure' % i).evaluate('async el => { await el.decode(); return el.naturalWidth > 0 }')
     assert not errors, errors
     page.close()
 
