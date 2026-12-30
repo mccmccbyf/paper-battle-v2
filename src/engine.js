@@ -543,7 +543,7 @@ export class DuelV2 {
     }
     const result = `燃纸「${piece.name}」 · 墨力+1 护盾+1${extraText}`
     this.record(result, p.side)
-    return { source: p.side, target: p.side, card: null, skill: 'burn', number: 0, result, before, after: before }
+    return { source: p.side, target: p.side, card: null, skill: 'burn', burned: piece.name, number: 0, result, before, after: before }
   }
 
   ghostStrike(p, times, resume = 'play') {
@@ -819,6 +819,7 @@ export class DuelV2 {
     }
     this.record(result)
     const event = { source: p.side, target: q.side, card: k === 'craft' ? opt.name : null, skill: k, number: 0, result, before: this.players.map(x => x.hp) }
+    if (k === 'seal') event.seal = opt.name
     this.checkMech(p, prior, event)
     return event
   }
@@ -1103,7 +1104,8 @@ export class DuelV2 {
       p.cage = round1(Math.max(0, p.cage - damage))
       event.result = p.cage ? '囚笼剩余 ' + fmtNum(p.cage) + ' 点' : '击破囚笼'
     } else if (slot && slot !== 'shield') {
-      event.result = '拆掉 ' + q.gear[slot].name
+      event.removed = q.gear[slot].name
+      event.result = '拆掉 ' + event.removed
       this.remove(q, slot)
       if (slot === 'arm' && q.gear.second) {
         this.phase = 'retain'

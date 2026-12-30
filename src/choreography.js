@@ -1,3 +1,5 @@
+import { createTalisman } from './talisman.js'
+
 // Coordinates are in CSS pixels. u runs 0..1 up to contact, a runs 0..1 after it.
 // Animation is sampled by time, with stable pseudo-random seeds even on replay.
 const { sin, cos, PI, sqrt } = Math
@@ -11,6 +13,7 @@ const rigs = { 鲨鱼:'shark', 野猪:'boar', 毛毛虫:'grub' }
 
 export function choreography(ctx, fx, imageFor) {
   const { glow, layer, stroke, debris } = fx
+  const burn = createTalisman(ctx, fx)
   const atlases = {}
   for (const key of Object.values(rigs)) {
     const img = atlases[key] = new Image()
@@ -393,8 +396,114 @@ export function choreography(ctx, fx, imageFor) {
     }
   }
 
-  function restore({x,y,s,time,u,a},poison=false) {
-    const tint=poison?'#b3e138':'#77ffc6'
+  // Each insect has a hinged hind leg, two beating wings and a segmented abdomen.
+  // Cache the paths because four dozen of them share the same anatomy.
+  const thorax = new Path2D('M-17 -1 Q-7 -6 3 -4 Q11 -8 14 -3 L13 2 Q8 4 2 2 Q-8 5 -17 -1Z')
+  const hindLeg = new Path2D('M1 0 L-6 -9 L-15 6 L-20 8 M5 1 L1 7 L6 9 M10 1 L13 7 L17 6')
+  const feelers = new Path2D('M12 -4 Q16 -10 24 -11 M12 -3 Q20 -6 23 -4')
+  const wing = new Path2D('M5 -3 Q-3 -16 -23 -14 Q-15 -3 5 -3Z')
+  function locust(px,py,size,d,tilt,phase,alpha) {
+    ctx.save()
+    ctx.translate(px,py);ctx.scale(size*d,size);ctx.rotate(tilt)
+    ctx.globalAlpha=alpha
+    ctx.lineCap='round';ctx.lineJoin='round'
+    ctx.lineWidth=1.7;ctx.strokeStyle='#211006'
+    ctx.stroke(hindLeg);ctx.lineWidth=1.1;ctx.stroke(feelers)
+    ctx.lineWidth=2;ctx.fillStyle='#8b5512';ctx.fill(thorax);ctx.stroke(thorax)
+    ctx.fillStyle='#ffd570'
+    for (let j=0;j<4;j++) ctx.fillRect(-11+j*3,-1,1.25,2.6)
+    ctx.save()
+    ctx.translate(4,-3);ctx.rotate(.43+.73*sin(phase));ctx.translate(-4,3)
+    ctx.fillStyle='#ffc863bd';ctx.lineWidth=1.2;ctx.fill(wing);ctx.stroke(wing)
+    ctx.beginPath();ctx.moveTo(4,-3);ctx.lineTo(-20,-13);ctx.stroke()
+    ctx.restore()
+    ctx.beginPath();ctx.moveTo(1,0);ctx.lineTo(-6,-9);ctx.lineTo(-15,6)
+    ctx.strokeStyle='#291508';ctx.lineWidth=2.4;ctx.stroke()
+    ctx.strokeStyle='#dea13c';ctx.lineWidth=1;ctx.stroke()
+    ellipse(11,-3,4,4,'#271405')
+    ellipse(12,-4,2.2,2.1,'#ffc830')
+    ellipse(13,-4,1.3,1.6,'#3d0c02')
+    ctx.restore()
+  }
+
+  function swarm({ox,oy,x,y,s,u,a,time,result}) {
+    const tick=!!result.tick, side=x>=ox?1:-1
+    const close=ease((u-.56)*2.3)
+    const life=1-ease((a-.74)*3.85)
+    const spread=s*(.26+.08*(1-close))
+    glow(x,y,spread*1.85,'#321804',close*life*.47)
+    // Three separate flights spiral into the victim, then break away.
+    for (let i=0;i<(tick?21:46);i++) {
+      const seed=rand(i+7), bank=i%3
+      const t=tick?1:clamp((u-.34*seed)/.66)
+      if (t<=0) continue
+      const sweep=t*t*(2.6-1.6*t)
+      const theta=rand(i+115)*tau+(a*1.24+time*.33)*tau+bank*1.4
+      const depth=(sin(theta)+1)/2
+      const orbit=spread*(.74+.5*rand(i+31)+.66*ease((a-.77)*4))
+      const flight=sin(t*PI)
+      const px=mix(ox,x,sweep)+side*(cos(theta)*orbit*(.32+.68*t)+s*.024*cos(i+time*45))
+      const py=mix(oy,y,sweep)+s*((bank-1)*.21+sin(theta)*.144-.23*flight+.045*sin(time*37+i)+.072*(seed-.5))
+      const d=t<.94 ? side : -side*Math.sign(sin(theta)||1)
+      const size=(s/345)*(.38+.64*depth)*(.8+rand(i+37)*.68)*(i%11===0?1.35:1)
+      locust(px,py,size,d,-.27*cos(t*PI)+.19*sin(theta*3)+.08*sin(i+time*51),time*147+i*13,life*ease(t*5)*(.64+.36*depth)*(tick?ease(u*4):1))
+    }
+  }
+
+  // Infection splashes violet, followed by dividing colonies. Healing stays jade.
+  function infection({ox,oy,x,y,s,u,a,time,result}) {
+    const t=ease(u), opacity=ease(4*u)*(1-ease((a-.62)*2.65))
+    const cx=mix(ox,x,t),cy=mix(oy,y,t)-s*.27*sin(PI*t)
+    glow(cx,cy,s*(.2+.28*t),'#5d0c6c',opacity*.9)
+    for(let i=0;i<19;i++) {
+      const angle=i*2.4+time*1.3
+      const r=s*(.035+.08*rand(i)+(.13+.06*sin(3*i))*out(a*2))
+      const l=(.4+rand(i+14))*s*.004
+      ctx.save()
+      ctx.globalAlpha=opacity
+      ctx.translate(cx+r*cos(angle),cy+r*1.2*sin(angle))
+      ctx.rotate(angle+.9*sin(time*10+i));ctx.scale(l,l)
+      ctx.strokeStyle='#32103d';ctx.lineWidth=2.8
+      for(let j=-1;j<=1;j+=2) {
+        for(let k=-8;k<10;k+=4) {
+          ctx.beginPath();ctx.moveTo(k,3*j);ctx.lineTo(k+sin(k+time*19)*2,j*9);ctx.stroke()
+        }
+      }
+      ctx.beginPath();ctx.roundRect(-13,-6,26,12,6)
+      ctx.fillStyle='#ad3adc';ctx.fill();ctx.stroke()
+      ctx.fillStyle='#f9c4ff';ctx.fillRect(-9,-4,13,1.4)
+      ellipse(-4,1,3,2,'#4d075b');ellipse(5,0,2,2,'#ff88d4')
+      ctx.restore()
+    }
+    if (!result.tick) shockwave(x,y,s*.84,a,'#d43fff')
+  }
+
+  function thunderstorm({x,y,s,u,a,time}) {
+    const life=ease(u*2.7)*(1-ease((a-.48)*2))
+    const top=y-s*.31, bottom=y+s*.3, strike=Math.max(0,1-a*5)
+    for (let i=0;i<15;i++) {
+      const px=x+s*(rand(i+2)-.5)*.66+s*.054*cos(i+time*8), py=top+s*(rand(i+7)-.5)*.115
+      const r=s*(.08+rand(i+25)*.08)
+      const shade=ctx.createRadialGradient(px,py-r*.28,0,px,py,r)
+      shade.addColorStop(0,'#788ba3');shade.addColorStop(.83,'#182339');shade.addColorStop(1,'#13162800')
+      ctx.save();ctx.globalAlpha=life;ellipse(px,py,r,r*.8,shade);ctx.restore()
+    }
+    for(let i=0;i<86;i++) {
+      const t=(time*(3.7+rand(i)*1.2)+rand(i+10))%1
+      const px=x+s*(rand(i)-.5)*.66+s*(.5-t)*.18, py=mix(top,bottom,t)
+      if (t<.87) stroke([[px,py],[px-s*.022,py+s*.086]],i%3?'#8ad7ff':'#ffffff',1+i%2,life*.82)
+      else ring(px,bottom+(rand(i)-.5)*s*.13,s*(t-.87)*.5,.26,'#cdf5ff',1.6,life*(1-t)*7)
+    }
+    if(u===1 && strike>0) {
+      const pts=[[x+s*.12,top],[x-s*.05,y-s*.11],[x+s*.06,y-s*.145],[x-s*.07,y+s*.12]]
+      stroke(pts,'#568cff',s*.04,strike*.62)
+      stroke(pts,'#efffff',s*.012,strike)
+    }
+    shockwave(x,y+s*.09,s,a,'#aeebff')
+  }
+
+  function restore({x,y,s,time,u,a}) {
+    const tint='#77ffc6'
     const alpha=ease(u*3)*(1-ease((a-.4)*1.67))
     glow(x,y,s*.52,tint,alpha*.49)
     ctx.save()
@@ -579,6 +688,7 @@ export function choreography(ctx, fx, imageFor) {
     const kind=card?.kind
     if (result.trap==='烟雾弹' || result.skill==='hide' || kind==='smoke') return mist(pose,'smoke')
     if (result.negated) return shockwave(x,y,s,a,'#f24283')
+    if (result.skill==='burn') return burn(pose)
     if (result.skill==='seal') return seal(pose)
     if (kind==='sleep') return dream(pose)
     if (kind==='acid') return rain(pose)
@@ -617,7 +727,10 @@ export function choreography(ctx, fx, imageFor) {
     if (kind==='cage') return prison(pose)
     if (kind==='draw' || result.skill==='trap' || result.skill==='steal') return paper(pose)
     if (card?.slot==='shield' && !result.overclock) return dome(pose)
-    if (['food','full','medics','regen','dot'].includes(kind)) return restore(pose,kind==='dot')
+    if (card?.name==='蝗灾' || result.tickCards?.includes('蝗灾')) return swarm(pose)
+    if (card?.name==='细菌' || result.tickCards?.includes('细菌')) return infection(pose)
+    if (card?.name==='暴风雨') return thunderstorm(pose)
+    if (['food','full','medics','regen'].includes(kind)) return restore(pose)
     if (card?.type==='攻击') {
       if (card.tags.includes('火') || card.tags.includes('爆') || card.name==='水雷') return projectile(pose)
       if (card.family==='远程') return shot(pose)

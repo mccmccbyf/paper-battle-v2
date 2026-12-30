@@ -1,18 +1,18 @@
 /* 杀戮尖塔式贝塞尔曲线拖动释放与瞄准系统 */
-import { Demo } from './data.js'
 import { cardDef, isAttack, roleOf, fmtNum } from './engine.js'
 
 export function createCardDragSystem({ getGame, getMySeat = () => 0, canInteract, onPlay, onProxy, onTrap, onBurn, onSound }) {
   const layer = document.getElementById('dragLayer')
   const svg = document.getElementById('bezierSvg')
   const ghostHost = document.getElementById('dragGhost')
-  const dropZoneBurn = document.getElementById('dropBurn')
+  const dropZoneBurn = document.getElementById('furnace')
   const dropZoneTrap = document.getElementById('dropTrap')
   const dropZoneCenter = document.getElementById('dropCenter')
   const aimTip = document.getElementById('aimTip')
 
   let drag = null
-  let suppressClickUntil = 0
+  let tap = null
+  let completedPointer = null
 
   function isTargetedCard(game, piece) {
     const c = cardDef(piece)
@@ -36,10 +36,10 @@ export function createCardDragSystem({ getGame, getMySeat = () => 0, canInteract
   function drawBezier(x0, y0, x2, y2, state = 'idle') {
     const dx = x2 - x0, dy = y2 - y0
     const dist = Math.hypot(dx, dy)
-    const lift = Math.max(110, Math.min(280, dist * 0.45))
+    const lift = Math.min(150, dist * .32, Math.min(y0,y2) * .68)
     const p0 = { x: x0, y: y0 }
     const p2 = { x: x2, y: y2 }
-    const p1 = { x: x0 + dx * 0.42, y: Math.min(y0, y2) - lift }
+    const p1 = { x: x0 + dx * 0.42, y: (y0 + y2) / 2 - lift }
 
     const colorMap = {
       idle: { fill: '#f6c866', stroke: '#3a220c', glow: 'rgba(255, 205, 95, 0.7)' },
@@ -65,7 +65,7 @@ export function createCardDragSystem({ getGame, getMySeat = () => 0, canInteract
     // 箭头头部
     const head = evalQuad(p0, p1, p2, 0.995)
     html += `<g transform="translate(${p2.x.toFixed(1)},${p2.y.toFixed(1)}) rotate(${head.angle.toFixed(1)})">
-      <polygon class="bz-head" points="-16,-12 14,0 -16,12 -8,0" fill="${pal.fill}" stroke="${pal.stroke}" stroke-width="2" style="filter:drop-shadow(0 0 8px ${pal.glow})" />
+      <polygon class="bz-head" points="-29,-12 0,0 -29,12 -22,0" fill="${pal.fill}" stroke="${pal.stroke}" stroke-width="2" style="filter:drop-shadow(0 0 8px ${pal.glow})" />
     </g>`
 
     svg.innerHTML = html
@@ -76,6 +76,7 @@ export function createCardDragSystem({ getGame, getMySeat = () => 0, canInteract
       const el = document.getElementById('p' + i)
       el?.classList.remove('drop-target-valid', 'drop-target-active', 'drop-target-heal')
     }
+    for (const el of document.querySelectorAll('.gearIcon.aimed')) el.classList.remove('aimed')
     dropZoneBurn.classList.remove('hot')
     dropZoneTrap.classList.remove('hot')
     dropZoneCenter.classList.remove('hot')
@@ -93,190 +94,167 @@ export function createCardDragSystem({ getGame, getMySeat = () => 0, canInteract
     return x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad
   }
 
-  function previewLabel(game, piece, targetSide) {
+  function previewLabel(game, piece, targetSide, slot) {
     const c = cardDef(piece), p = game.players[getMySeat()], q = game.players[targetSide]
     if (isAttack(c)) {
       if (p.cage) return `⛓️ 击打囚笼（剩余 ${fmtNum(p.cage)}）`
       if (c.kind === 'box') return '一半概率回血，一半概率扣血'
-      const plan = game.attackPlan(piece, null, p, q)
+      if (slot && slot !== 'shield') return `拆除 ${roleOf(q).name} · ${q.gear[slot].name}`
+      const plan = game.attackPlan(piece, null, p, q, slot)
       const extra = plan.combos.map(x => x.title + ' +' + x.bonus)
       if (plan.piercing) extra.push('穿盾')
       if (game.alienResist(q, c)) extra.push('抗性 ×0.45')
       if (c.charge && !game.hasRelic('cosmos', p)) extra.push('下回合落地')
-      return [roleOf(q).name, '防御前 ' + fmtNum(plan.damage) + ' 伤', ...extra].join(' · ')
+      return [slot ? q.gear[slot].name + ' · 耐久 ' + q.gear[slot].hp : roleOf(q).name, '防御前 ' + fmtNum(plan.damage) + ' 伤', ...extra].join(' · ')
     }
     if (c.kind === 'full') return `💚 ${roleOf(q).name} 回复满血`
     if (c.kind === 'smoke') return `💨 掩护 ${roleOf(q).name}`
     if (c.kind === 'cage') return `⛓️ 囚禁 ${roleOf(q).name} (${c.value}点)`
     if (c.kind === 'sleep') return `💤 催眠 ${roleOf(q).name}`
-    if (c.kind === 'dot') return `☠️ 中毒 ${roleOf(q).name}`
+    if (c.kind === 'dot') return `${c.name} · ${roleOf(q).name} 每回合扣血 × 3`
     if (c.kind === 'intercept') return q.charging ? `🚀 摧毁蓄力大招并反伤3!` : `🚀 目标未蓄力（拖到左侧暗置！）`
     return `✨ 对 ${roleOf(q).name} 使用 ${c.name}`
   }
 
-  function startVisualDrag(e) {
-    const { game, piece, cardEl, targeted, reason, canBurn, canTrap } = drag
+  // Gear takes precedence over its owner. Never redirect an illegal gear drop to HP.
+  function aimedAt(x, y, c) {
+    if (isAttack(c)) {
+      const gear = [...document.querySelectorAll('.fighter:not([hidden]) .gearIcon')]
+        .filter(el => hitBox(el, x, y, drag.touch ? 7 : 2))
+        .sort((a,b) => distance(a,x,y) - distance(b,x,y))[0]
+      if (gear) {
+        const target = drag.targets.find(t => gear.dataset.act === 'gear:' + t.side + '-' + t.slot)
+        if (target) gear.classList.add('aimed')
+        return target || { invalid: true }
+      }
+    }
+    return drag.targets.find(t => (!t.slot || t.slot === 'cage') && hitBox(fighterElForSide(t.side),x,y,0))
+  }
+
+  function distance(el,x,y) {
+    const r = el.getBoundingClientRect()
+    return Math.hypot(r.left+r.width/2-x,r.top+r.height/2-y)
+  }
+
+  function startVisualDrag() {
+    const { piece, cardEl, targeted, reason, canBurn, canTrap } = drag
     drag.active = true
     cardEl.classList.add('dragging-origin')
     layer.hidden = false
     onSound?.('slide')
-
-    // 克隆卡牌作为悬浮实体
-    const clone = cardEl.cloneNode(true)
-    clone.classList.remove('dragging-origin', 'chosen')
-    clone.classList.add('drag-ghost-card', targeted ? 'docked' : 'floating')
-    clone.removeAttribute('data-act')
-    ghostHost.innerHTML = ''
-    ghostHost.appendChild(clone)
-    drag.ghost = clone
-
-    // 显示快捷热区（燃纸 / 暗置）
-    dropZoneBurn.hidden = !canBurn
+    if (!targeted) {
+      const clone = cardEl.cloneNode(true)
+      clone.classList.remove('dragging-origin','chosen')
+      clone.classList.add('drag-ghost-card')
+      clone.removeAttribute('data-act')
+      ghostHost.replaceChildren(clone)
+      drag.ghost = clone
+    }
+    dropZoneBurn.classList.toggle('accepting',canBurn)
     dropZoneTrap.hidden = !canTrap
     dropZoneCenter.hidden = targeted || !!reason
-
-    // 标出所有合法目标
-    if (targeted && !reason) {
-      const c = cardDef(piece)
-      const helpful = isHelpfulCard(c)
-      for (const side of drag.validSides) {
-        const el = fighterElForSide(side)
-        el?.classList.add('drop-target-valid')
-        if (helpful) el?.classList.add('drop-target-heal')
+    for (const {side,slot} of drag.targets) {
+      const el = fighterElForSide(side)
+      if (slot) el.querySelector(`[data-act="gear:${side}-${slot}"]`)?.classList.add('aimable')
+      else {
+        el.classList.add('drop-target-valid')
+        if (isHelpfulCard(cardDef(piece))) el.classList.add('drop-target-heal')
       }
     }
   }
 
   function updateDrag(e) {
-    if (!drag) return
-    const dx = e.clientX - drag.startX
-    const dy = e.clientY - drag.startY
+    if (!drag || drag.id !== e.pointerId) return
+    if (!canInteract() || getGame() !== drag.game || !drag.cardEl.isConnected) return finishDrag(false)
+    const x = e.clientX, y = e.clientY
     if (!drag.active) {
-      if (Math.hypot(dx, dy) < 14) return
-      startVisualDrag(e)
+      if (Math.hypot(x-drag.startX,y-drag.startY) < (drag.touch ? 10 : 6)) return
+      startVisualDrag()
     }
-
     const { game, piece, targeted, reason, canBurn, canTrap, ghost } = drag
     const c = cardDef(piece)
-    const x = e.clientX, y = e.clientY
-    const vx = x - (drag.lastX ?? x)
+    const vx = x - drag.lastX
     drag.lastX = x
-
-    clearTargetHighlights()
-    drag.hoverAction = null
-
-    // 1. 优先检测快捷热区：燃纸 / 暗置
-    if (canBurn && hitBox(dropZoneBurn, x, y, 10)) {
-      dropZoneBurn.classList.add('hot')
-      drag.hoverAction = { type: 'burn' }
-      aimTip.textContent = '🔥 松手燃纸：+1 墨力 & +1 临时护盾'
-      aimTip.style.left = x + 'px'; aimTip.style.top = (y - 36) + 'px'
-      aimTip.hidden = false
-    } else if (canTrap && hitBox(dropZoneTrap, x, y, 10)) {
-      dropZoneTrap.classList.add('hot')
-      drag.hoverAction = { type: 'trap' }
-      aimTip.textContent = `🎴 松手暗置「${c.name}」：敌方出招瞬间自动反制`
-      aimTip.style.left = x + 'px'; aimTip.style.top = (y - 36) + 'px'
-      aimTip.hidden = false
-    } else if (targeted) {
-      // 指向型：检测是否瞄准合法角色
-      if (!reason) {
-        let hitSide = null
-        for (const side of drag.validSides) {
-          if (hitBox(fighterElForSide(side), x, y, 18)) {
-            hitSide = side; break
-          }
-        }
-        // 囚笼状态允许拖到中央任意高处击打自身囚笼
-        const deskRect = document.querySelector('.desk').getBoundingClientRect()
-        const mySide = getMySeat()
-        if (hitSide == null && game.players[mySide].cage > 0 && isAttack(c) && y < deskRect.top - 24) {
-          hitSide = mySide
-        }
-        if (hitSide != null) {
-          const el = fighterElForSide(hitSide)
-          el?.classList.add('drop-target-active')
-          drag.hoverAction = { type: 'target', side: hitSide }
-          aimTip.textContent = previewLabel(game, piece, hitSide)
-          aimTip.style.left = x + 'px'; aimTip.style.top = (y - 38) + 'px'
-          aimTip.hidden = false
-        }
-      } else {
-        const deskRect = document.querySelector('.desk').getBoundingClientRect()
-        if (y < deskRect.top - 20) {
-          aimTip.textContent = `⚠️ ${reason}（可拖至右侧🔥燃纸）`
-          aimTip.style.left = x + 'px'; aimTip.style.top = (y - 36) + 'px'
-          aimTip.hidden = false
-        }
-      }
-    } else {
-      // 非指向型：拖到牌桌上方释放区即可打出
-      const deskRect = document.querySelector('.desk').getBoundingClientRect()
-      if (y < deskRect.top - 18) {
-        if (!reason) {
-          dropZoneCenter.classList.add('hot')
-          drag.hoverAction = { type: 'play' }
-        } else {
-          aimTip.textContent = `⚠️ ${reason}（可拖至右侧🔥燃纸）`
-          aimTip.style.left = x + 'px'; aimTip.style.top = (y - 36) + 'px'
-          aimTip.hidden = false
-        }
-      }
+    document.querySelector('.fighter.drop-target-active')?.classList.remove('drop-target-active')
+    document.querySelector('.gearIcon.aimed')?.classList.remove('aimed')
+    let tip = '', action = null
+    const inWindow = x >= 0 && y >= 0 && x < innerWidth && y < innerHeight
+    if (inWindow && hitBox(dropZoneBurn, x,y,3)) {
+      if (canBurn) action = { type:'burn' }
+      tip = canBurn ? '松手燃纸 · 墨力 +1 · 护盾 +1' : '本回合已燃纸'
+    } else if (inWindow && canTrap && hitBox(dropZoneTrap,x,y,3)) {
+      action = { type:'trap' }
+      tip = '松手暗置「' + c.name + '」'
+    } else if (inWindow && y < document.querySelector('.desk').getBoundingClientRect().top) {
+      if (reason) tip = reason + (canBurn ? ' · 可拖进左下方火炉' : '')
+      else if (targeted) {
+        const hit = aimedAt(x,y,c)
+        if (hit?.invalid) tip = '这张牌不能攻击该道具'
+        else if (hit) {
+          if (!hit.slot) fighterElForSide(hit.side).classList.add('drop-target-active')
+          action = { type:'target', ...hit }
+          tip = previewLabel(game,piece,hit.side,hit.slot)
+        } else if (game.current.cage && isAttack(c)) tip = '瞄准自己的囚笼'
+      } else action = { type:'play' }
     }
-
-    // 渲染贝塞尔箭头或悬浮跟随卡牌
+    drag.hoverAction = action
+    dropZoneBurn.classList.toggle('hot',action?.type === 'burn')
+    dropZoneTrap.classList.toggle('hot',action?.type === 'trap')
+    dropZoneCenter.classList.toggle('hot',action?.type === 'play')
+    aimTip.hidden = !tip
+    if (tip) {
+      aimTip.textContent = tip
+      const half = aimTip.offsetWidth / 2 + 6
+      aimTip.style.left = Math.max(half, Math.min(innerWidth-half,x))+'px'
+      aimTip.style.top = (y < aimTip.offsetHeight+58 ? y+aimTip.offsetHeight+36 : y-(drag.touch?64:32))+'px'
+    }
     if (targeted) {
-      const originX = window.innerWidth * 0.5
-      const deskTop = document.querySelector('.desk').getBoundingClientRect().top
-      const originY = deskTop - 16
-      ghost.style.left = originX + 'px'
-      ghost.style.top = (originY + 34) + 'px'
-      const bzState =
-        drag.hoverAction?.type === 'burn' ? 'burn' :
-        drag.hoverAction?.type === 'trap' ? 'trap' :
-        drag.hoverAction?.type === 'target' ? (isHelpfulCard(c) ? 'heal' : 'atk') : 'idle'
-      drawBezier(originX, originY, x, y, bzState)
+      const state = action?.type === 'target' ? (isHelpfulCard(c) ? 'heal' : 'atk') : action?.type
+      drawBezier(drag.originX, drag.originY, x, y, state)
     } else {
-      svg.innerHTML = ''
-      const tilt = Math.max(-18, Math.min(18, vx * 0.7))
+      const tilt = Math.max(-16,Math.min(16,vx*.5))
       ghost.style.left = x + 'px'
       ghost.style.top = y + 'px'
-      ghost.style.transform = `translate(-50%, -50%) rotate(${tilt.toFixed(1)}deg) scale(${drag.hoverAction ? 1.08 : 1.02})`
-      ghost.classList.toggle('ready-glow', !!drag.hoverAction)
+      ghost.style.transform = `translate(-50%, -68%) rotate(${tilt}deg) scale(${action?.type === 'burn' ? .4 : .88})`
+      ghost.classList.toggle('ready-glow',!!action)
     }
   }
 
-  function finishDrag(commit = true) {
+  function finishDrag(commit) {
     if (!drag) return
-    const wasActive = drag.active
-    const action = drag.hoverAction
-    const uid = drag.uid
-    const piece = drag.piece
-    drag.cardEl?.classList.remove('dragging-origin')
-    clearTargetHighlights()
-    svg.innerHTML = ''
-    ghostHost.innerHTML = ''
-    layer.hidden = true
+    const { id, active, hoverAction:action, cardEl, uid, piece, game } = drag
     drag = null
+    if (!active) return
+    completedPointer = id
+    cardEl.classList.remove('dragging-origin')
+    clearTargetHighlights()
+    document.querySelectorAll('.gearIcon.aimable').forEach(el => el.classList.remove('aimable'))
+    dropZoneBurn.classList.remove('accepting')
+    svg.replaceChildren()
+    ghostHost.replaceChildren()
+    layer.hidden = true
+    if (!commit || !action || !canInteract() || game !== getGame() || !game.current.hand.includes(piece)) return
+    if (action.type === 'burn') onBurn(uid)
+    else if (action.type === 'trap') onTrap(uid)
+    else if (action.type === 'target') onPlay(uid,action.side,action.slot)
+    else if (game.isProxy(cardDef(piece))) onProxy(uid)
+    else onPlay(uid,null)
+  }
 
-    if (wasActive) {
-      suppressClickUntil = performance.now() + 220
-      if (commit && action) {
-        if (action.type === 'burn') onBurn(uid)
-        else if (action.type === 'trap') onTrap(uid)
-        else if (action.type === 'play') {
-          const game = getGame()
-          if (game.isProxy(cardDef(piece))) onProxy(uid)
-          else onPlay(uid, null)
-        } else if (action.type === 'target') {
-          onPlay(uid, action.side)
-        }
-      }
-    }
+  function cancelInput() {
+    tap = null
+    finishDrag(false)
   }
 
   document.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || !canInteract()) return
+    if (!e.isPrimary || e.button !== 0) { tap = null; return }
+    cancelInput()
+    completedPointer = null
+    if (!canInteract()) return
+    if (e.pointerType === 'touch') {
+      const button = e.target.closest('#hand button,#middle button,#furnace,#commands button,.targeting .inspect,.targeting .gearIcon')
+      if (button && !button.disabled) tap = { button, id:e.pointerId, x:e.clientX, y:e.clientY }
+    }
     const cardEl = e.target.closest('#hand button.card[data-act^="hand:"]')
     if (!cardEl) return
     const uid = Number(cardEl.dataset.act.split(':')[1])
@@ -284,31 +262,59 @@ export function createCardDragSystem({ getGame, getMySeat = () => 0, canInteract
     const p = game.players[getMySeat()]
     const piece = p.hand.find(x => x.uid === uid)
     if (!piece) return
-    const c = cardDef(piece)
-    const reason = game.reason(piece)
-    const targeted = isTargetedCard(game, piece)
-    const validSides = targeted && !reason ? [...new Set(game.targets(c).map(t => t.side))] : []
-    const canBurn = !p.burnedThisTurn
-    const canTrap = game.canTrap(piece) && p.ap >= game.trapCost(piece, p)
-
+    const reason = game.reason(piece), targeted = isTargetedCard(game,piece)
+    const r = cardEl.getBoundingClientRect()
     drag = {
-      uid, piece, cardEl, game, targeted, reason, validSides, canBurn, canTrap,
-      startX: e.clientX, startY: e.clientY, lastX: e.clientX, active: false, hoverAction: null
+      uid, piece, cardEl, game, targeted, reason, id:e.pointerId, touch:e.pointerType === 'touch',
+      targets: targeted && !reason ? game.targets(cardDef(piece)) : [],
+      canBurn: !p.burnedThisTurn, canTrap: game.canTrap(piece) && p.ap >= game.trapCost(piece,p),
+      originX:r.left+r.width/2, originY:r.top+r.height*.42,
+      startX:e.clientX, startY:e.clientY, lastX:e.clientX, active:false
     }
+    if (cardEl.hasPointerCapture && !cardEl.hasPointerCapture(e.pointerId)) cardEl.setPointerCapture(e.pointerId)
   })
 
-  document.addEventListener('pointermove', e => { if (drag) updateDrag(e) })
-  document.addEventListener('pointerup', () => { if (drag) finishDrag(true) })
-  document.addEventListener('pointercancel', () => { if (drag) finishDrag(false) })
+  document.addEventListener('pointermove', e => {
+    if (tap?.id === e.pointerId && Math.hypot(e.clientX-tap.x,e.clientY-tap.y) >= 10) tap = null
+    updateDrag(e)
+  })
+  document.addEventListener('pointerup', e => {
+    // Chromium sometimes omits the next native click after a fast touch drag.
+    // Dispatch one accessible button activation for a stationary tap only.
+    if (tap?.id === e.pointerId) {
+      const { button, x, y } = tap
+      tap = null
+      if (!drag?.active && Math.hypot(e.clientX-x,e.clientY-y) < 10 &&
+          button.isConnected && canInteract() && hitBox(button,e.clientX,e.clientY,3)) {
+        finishDrag(false)
+        completedPointer = e.pointerId
+        button.click()
+        return
+      }
+    }
+    if (drag?.id !== e.pointerId) return
+    updateDrag(e)
+    finishDrag(true)
+  })
+  document.addEventListener('pointercancel', e => {
+    if (drag?.id === e.pointerId || tap?.id === e.pointerId) cancelInput()
+  })
+  document.addEventListener('lostpointercapture', e => {
+    if (drag?.id === e.pointerId && drag.cardEl === e.target) cancelInput()
+  })
   document.addEventListener('contextmenu', e => {
-    if (drag?.active) { e.preventDefault(); finishDrag(false) }
+    if (drag || tap) { e.preventDefault(); cancelInput() }
   })
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && drag?.active) finishDrag(false)
+    if (e.key === 'Escape') cancelInput()
   })
+  window.addEventListener('blur', cancelInput)
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cancelInput() })
 
+  // Ignore only the click synthesized from this release, never the next input.
   return {
-    cancel: () => finishDrag(false),
-    shouldSuppressClick: () => performance.now() < suppressClickUntil
+    cancel: cancelInput,
+    shouldSuppressClick: e => e.detail > 0 && completedPointer !== null &&
+      (e.pointerId == null || e.pointerId <= 0 || e.pointerId === completedPointer)
   }
 }
