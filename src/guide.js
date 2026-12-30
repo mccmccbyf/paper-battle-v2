@@ -3,6 +3,7 @@ import { DuelV2, comboRules, cardDef, isAttack, isMech, fmtNum, roleOf } from '.
 
 export const inkHelp = '墨力是出牌要花的能量。牌面右上角的数字就是费用，0 表示免费。每回合重新补满，剩余不累积。每回合可燃掉一张牌换 1 墨力和 1 护盾。'
 export const lessons = {
+  siege: { name: '破阵燃符', hero: 34, turn: 2, scene: 'snow', cards: '蝗灾 细菌 菜刀 斧头 暴风雨 草莓', hint: '拖菜刀到长矛上拆武器，拖草莓进炉燃纸。狱行者可立即封印。' },
   forge: { name: '百兵交锋', hero: 15, scene: 'snow', cards: '狼牙棒 斧头 菜刀 铁锤 火棒 手枪', hint: '试试狼牙棒重击、斧斩和菜刀。重试可换招。' },
   meteor: { name: '天外陨星', hero: 33, scene: 'orbit', cards: '行星撞地球 恒星大爆炸 水屏障 长矛', hint: '用行星撞地球蓄力，结束回合等待陨石落下。' },
   mist: { name: '雾隐迷踪', hero: 9, scene: 'ghost', cards: '梦游 酸雨 烟雾弹 细菌 囚笼 再摸两张', hint: '试试梦游、烟雾弹和酸雨。酸雨会冲走陪练的装备。' },
@@ -27,6 +28,12 @@ export function practice(key) {
     return g.pile.splice(i, 1)[0]
   }
   p.hand = l.cards.split(' ').map(take)
+  if (key === 'siege') {
+    p.turn = l.turn
+    p.hp -= 3
+    q.gear.weapon = take('长矛')
+    q.gear.shield = { ...take('护盾'), hp: 3 }
+  }
   p.maxAp = p.ap = 5
   q.max = q.hp = 40
   q.hand = [take('步枪')]
@@ -67,6 +74,7 @@ export function statuses(game, p, mine) {
   const add = (key, name, badge, detail, hue = 'buff', art = null) =>
     list.push({ key, name, badge, detail, hue, art })
   if (p.dead) return list
+  if (p.seal) add('seal', '禁用' + p.seal + '牌', '', '狱行者的封印使该角色在自己的行动回合不能出' + p.seal + '牌。' + (p.seal === '装备' ? '防具也在封印范围内。' : '') + '回合结束解除。', 'hurt')
   if (p.cage) add('cage', '囚笼', fmtNum(p.cage), '用攻击牌把囚笼耐久打到 0 才能攻击别人。多余伤害不会打到自己。', 'hurt', '囚笼')
   if (p.gear.regen) add('regen', '青霉素', '+1', '每次自己回合开始回 1 血，和持续扣血一起结算。满血不会再加。被拆掉后停止。', 'heal', '青霉素')
   for (const [k,n] of Object.entries(p.effects)) {
@@ -75,7 +83,6 @@ export function statuses(game, p, mine) {
   }
   if (p.hidden) add('hidden', '隐身', '', '下次摸牌前无法被选中，暗置免费，攻击额外 +2。')
   if (p.smoke != null || p.smokePending != null) add('smoke', '烟雾', p.smoke != null ? '生效' : '待生效', '从施放者回合结束到下次行动前，躲开攻击、祭品与酸雨。')
-  if (p.seal) add('seal', '禁' + p.seal, '', '本次行动不能出' + p.seal + '牌。回合结束解除。', 'hurt')
   if (p.sleep) add('sleep', '沉睡', '', '跳过下一次摸牌和行动，回血与扣血照常结算。', 'hurt')
   if (p.marks.burn) add('burn','灼热','爆 +3','用爆炸攻击引爆，额外 +3 伤害。标记本身不扣血。','hurt')
   if (p.marks.fuse) add('fuse','引信','火 +3','用火攻击点燃，额外 +3 伤害。标记本身不扣血。','hurt')

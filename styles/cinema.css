@@ -7,8 +7,9 @@
 #table .fighter .portrait{transform:none;transition:none}
 #table .fighter .figure{transform-origin:50% 90%}
 #table .fighter .ouch,#table .fighter .hit{animation:none}
-#table .fighter .hit{color:#fff3d5;font:900 italic clamp(42px,5.35vw,88px)/1 Georgia,serif;-webkit-text-stroke:1.5px #72100d;text-shadow:0 3px 0 #7c150c,0 6px 9px #200a05,0 0 23px #ff6431;top:25%;pointer-events:none}
-#table .fighter .healed{-webkit-text-stroke-color:#193b30;text-shadow:0 3px #096548,0 6px 8px #10271d,0 0 24px #2aff9f}
+#table .fighter .hit{color:#6a190e;top:25%;pointer-events:none;font-size:clamp(44px,5vw,80px);line-height:0;filter:drop-shadow(0 3px 0 #3b1009) drop-shadow(0 0 10px #ff522bb0)}
+#table .fighter .hit svg{height:1em;width:auto;overflow:visible}
+#table .fighter .hit.healed{color:#07382c;filter:drop-shadow(0 3px 0 #041e19) drop-shadow(0 0 10px #49ffad99)}
 #table .pending-hit .hit{visibility:hidden}
 #table .pending-hit .hp-track:not(.showing-prior) .hp-fill{width:var(--prior)!important;transition:none}
 #table .pending-hit .hp-ghost{visibility:hidden}
@@ -132,4 +133,79 @@
   #table.squad #legend[data-kind=trap]{font-size:4.6vw}
   #table.squad #feed:not(:empty) ~ #middle .turnBox{margin-left:48%}
   #table.squad #feed:not(:empty) ~ #middle .turnBox span{display:none}
+}
+
+/* 炉口与手牌共用桌面，拖动时不再弹出另一个投放区。 */
+#furnace{display:grid;justify-items:center;align-items:center;color:#ffe2a0;padding:0 clamp(3px,1vw,20px) 4px;touch-action:manipulation;text-shadow:0 1px 3px #0a1219}
+#furnace svg{width:min(9.4vw,16svh,150px);filter:drop-shadow(0 6px 6px #01060caa)}
+#furnace strong{display:block;font:400 clamp(20px,3.25svh,38px)/1.1 var(--head);letter-spacing:.15em;text-indent:.15em}
+#furnace small{font:600 clamp(11px,.95vw,16px) var(--sans);color:#ffdcad}
+#furnace .coals{filter:drop-shadow(0 0 6px #ff5d0d)}
+#furnace .flame,#furnace .wick{transform-origin:64px 60px;animation:flame .76s infinite alternate ease-in-out}
+#furnace .wick{animation-duration:.48s;animation-direction:alternate-reverse}
+@keyframes flame{from{transform:scale(1.08,.84) skewX(7deg)}to{transform:scale(.97,1.03) skewX(-4deg)}}
+#furnace.spent .coals{opacity:.14}
+#furnace.spent{color:#cebda3}
+#furnace.accepting svg,#furnace:enabled:hover svg{filter:drop-shadow(0 0 9px #ff7a2caa)}
+#furnace.hot svg{scale:1.14;filter:drop-shadow(0 0 12px #ff7022)}
+#furnace.hot .coals{transform-origin:center 60px;scale:1.05 1.4}
+#furnace.spent small{visibility:hidden}
+#table:has(+ #dragLayer:not([hidden])) :is(#middle,#lessons){visibility:hidden}
+#table.targeting .inspect,#table.targeting .gearIcon{cursor:crosshair}
+#middle .aimHelp{font:600 clamp(12px,1.05vw,17px) var(--sans);color:#ffde98}
+#table .gearIcon.aimable{outline:2px solid #ffdf79;outline-offset:2px}
+#table .gearIcon.aimed{outline:3px solid #ffe8a6;outline-offset:2px;box-shadow:0 0 0 6px #f34b16,0 0 21px 7px #ec4515;z-index:9}
+#table .gearIcon.aimed:after{content:"";position:absolute;inset:-13px;border:2px dashed #ffda87;border-radius:50%;animation:targetSpin 6s linear infinite;pointer-events:none}
+@keyframes targetSpin{to{rotate:1turn}}
+#table .gearIcon.aimed,#table .gearIcon.aimable{transform:none}
+#aimTip{max-width:95vw;white-space:normal;text-align:center;width:max-content}
+#legend small{display:block;text-align:center;font:700 clamp(12px,.39em,25px)/1.65 var(--sans);letter-spacing:.02em;color:#fff5d7}
+#table .condition[data-act$="-seal"]{background:#67131b;border-color:#ffb576;color:#fff1cc}
+#table.squad .hit{font-size:clamp(30px,min(4vw,9svh),63px)}
+#table.squad .right .hit{left:4%}
+#table.squad .left .hit{right:4%}
+#dropTrap{bottom:calc(32svh + 14px);left:12px}
+@media(orientation:portrait),(max-width:700px){
+ #table #stock{left:0;right:auto;top:auto;bottom:.6svh;z-index:3;margin:0}
+ #table #furnace{position:relative;width:15vw;height:6.4svh;display:flex;justify-content:center;padding:0}
+ #furnace svg{width:min(14vw,7svh)}
+ #furnace strong{position:absolute;inset:auto 0 0;line-height:1.2;font-size:14px;letter-spacing:0;text-indent:0;text-shadow:1px 1px 2px #000,-1px -1px 2px #000}
+ #furnace small{display:none}
+ #table #commands{padding-left:14.5vw;gap:1.4vw;align-items:center;height:6.2svh}
+ #table #commands .ap-bar{padding:4px 2px;white-space:nowrap;gap:2px}
+ #commands .ap-orb{width:8px;height:8px}
+ #table #commands .end{min-width:0;padding-inline:3px;font-size:min(4.2vw,19px);white-space:nowrap}
+ #commands .skillControl .icon{display:none}
+ #table #middle .preview{display:block;width:100%;padding:7px 9px}
+ #table #middle .preview p{max-width:none;line-height:1.38}
+ #table #middle .preview h3{font-size:19px;display:inline}
+ #table #middle .preview h3+p{display:inline;margin-left:6px}
+ #table #middle .preview-actions{margin-top:4px;gap:6px}
+ #table #middle .preview .pairText br{display:none}
+ #table #middle .preview-actions button{min-height:32px}
+ #table.squad .hit{font-size:min(9vw,5svh)}
+ #dropTrap{bottom:calc(40svh + 10px);left:8px;padding:7px;min-width:92px}
+ #dropTrap small{display:none}
+ #legend small{font-size:clamp(10px,2.8vw,14px)}
+}
+@media(max-height:535px) and (orientation:landscape){
+ #furnace small{display:none}
+ #table #middle .preview{max-height:46svh;overflow:auto}
+ #table #middle .preview-actions{margin:4px 0 0}
+}
+.still #furnace *,.still .gearIcon.aimed:after{animation:none}
+@media(prefers-reduced-motion:reduce){#furnace *,#table .gearIcon.aimed:after{animation:none}}
+#dragLayer:not([hidden]) ~ #hint{display:none}
+#handCount button{display:none}
+#handCount.scrollable{display:flex;align-items:center;gap:7px;padding:0 4px}
+#handCount.scrollable:before,#handCount.scrollable:after{display:none}
+#handCount.scrollable button{display:grid;place-items:center;min-width:34px;min-height:28px}
+#handCount .prev{rotate:180deg}
+#table .gearIcon b{font-size:clamp(9px,3.3cqw,11px);padding:1px 3px;right:-19%;bottom:-14%}
+@media(orientation:portrait),(max-width:700px){
+ #table #hand.many:has(.card:nth-child(9)) .card{width:min(17.5vw,8.5svh)}
+ #table #hand:has(.card:nth-child(9)){padding-block:0}
+ #table .gearIcon b{right:-28%;bottom:-19%;padding:0 2px}
+ #table.squad .gearIcon{--diameter:min(21cqw,33cqh,46px,calc(91cqh / var(--rows)))}
+ #table.squad .gearIcon b{font-size:9px}
 }

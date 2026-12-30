@@ -193,3 +193,73 @@ test('500 局覆盖 10 个空间、单挑与四人组队，所有决策者有效
     }
   } finally { Math.random = original }
 })
+
+test('拖向武器只拆目标格，失效的装备目标不改打角色、不扣费', () => {
+  const g = battle('斧头 炸弹 菜刀','sea',[34,23,5,9])
+  const [p,first,ally,second] = g.players
+  for (const q of [first,ally,second]) {
+    q.gear.weapon = {name:'长矛',uid:g.uid++}
+    q.gear.shield = {name:'护盾',uid:g.uid++,hp:3}
+  }
+  const hp = second.hp
+  const [axe,bomb,cleaver] = p.hand
+  assert.equal(g.play(axe.uid,null,2,'weapon'),null)
+  assert.equal(g.play(axe.uid,null,3,'weapon').removed,'长矛')
+  assert.equal(second.hp,hp)
+  assert.equal(second.gear.weapon,undefined)
+  assert.equal(second.gear.shield.hp,3)
+  assert.equal(first.gear.weapon.name,'长矛')
+  const ap = p.ap
+  assert.equal(g.play(bomb.uid,null,3,'weapon'),null)
+  assert.equal(p.ap,ap)
+  assert.equal(g.play(cleaver.uid,null,3,'shield').blocked,true)
+  assert.equal(second.gear.shield.hp,2)
+  assert.equal(g.play(bomb.uid,null,3,'').after[3],hp-1)
+})
+
+test('燃纸公开牌名，每回合只消耗一张，回合交接后重置', () => {
+  const g = practice('siege')
+  const p = g.current, [first,second] = p.hand
+  assert.equal(g.burnCard(first.uid).burned,first.name)
+  assert.equal(p.ap,6)
+  assert.equal(p.guard,1)
+  assert.equal(g.burnCard(second.uid),null)
+  assert.ok(p.hand.includes(second))
+  g.end();g.end()
+  assert.equal(g.current,p)
+  assert.equal(g.burnCard(second.uid).burned,second.name)
+})
+
+test('狱行者三种封印均指明目标与牌类，回合结束解除', () => {
+  for (const [i,kind] of ['攻击','回血','装备'].entries()) {
+    const g = practice('siege')
+    const ev = g.activate(i)
+    assert.equal(ev.seal,kind)
+    assert.equal(ev.target,1)
+    const q = g.players[ev.target]
+    assert.ok(statuses(g,q,false).some(x => x.name === '禁用'+kind+'牌'))
+    g.end()
+    assert.equal(g.current,q)
+    const card = { name:['斧头','草莓','水屏障'][i], uid:g.uid++ }
+    q.hand.push(card)
+    q.hp--
+    assert.equal(g.reason(card),kind+'已封印')
+    assert.ok(g.burnCard(card.uid))
+    g.end()
+    assert.equal(q.seal,null)
+  }
+})
+
+test('蝗灾和细菌施放时没有治疗，后续结算保留来源和时长', () => {
+  const g = practice('siege')
+  for (const name of ['蝗灾','细菌']) {
+    const ev = play(g,name)
+    assert.equal(ev.before[1],ev.after[1])
+    assert.equal(g.players[1].effects[name],3)
+  }
+  g.end()
+  const tick = g.pulses.at(-1)
+  assert.deepEqual(tick.tickCards,['蝗灾','细菌'])
+  assert.equal(tick.after[1]-tick.before[1],-2)
+  assert.equal(g.current.effects.蝗灾,2)
+})

@@ -6,6 +6,7 @@ import { DuelV2, roleOf, cardDef, isAttack, round1, fmtNum, isMech, comboRules }
 import { Expedition } from './expedition.js'
 import { cues, createBattleAudio, battleStage } from './audio.js'
 import { createBattleEffects } from './vfx.js'
+import { hitNumber } from './numbers.js'
 import { createCardDragSystem } from './drag.js'
 import { createNetSession } from './net.js'
 
@@ -80,6 +81,7 @@ function figure(id, right = false) {
 }
 function mountFigures(parent) {
   for (const node of parent.querySelectorAll('[data-figure]')) {
+    if (node.hasAttribute('src')) continue
     const id = Number(node.dataset.figure)
     standee(id).then(url => { if (node.isConnected && url) node.src = url })
   }
@@ -397,6 +399,7 @@ function gearText(piece) {
 function renderPlayer(p, i) {
   const slotIdx = displaySlot(i)
   const el = $('p' + slotIdx)
+  const stand = el.querySelector(`.figure[data-figure="${p.id}"][src]`)
   el.hidden = false
   el.dataset.side = String(i)
   const shownHp = flash?.after?.[i] ?? p.hp
@@ -409,7 +412,7 @@ function renderPlayer(p, i) {
   const priorPct = Math.min(100, (priorHp / totalCap) * 100)
   const shieldPct = Math.max(0, Math.min(100 - pct, (totalShield / totalCap) * 100))
   const ring = totalShield > 0 ? `<div class="shieldState ${shield?.uses ? 'waterState' : 'steelState'}"><i style="--ring:0"></i></div>` : ''
-  const hit = delta ? `<strong class="hit ${delta > 0 ? 'healed' : ''}">${delta > 0 ? '+' : ''}${fmtNum(delta)}</strong>` : ''
+  const hit = delta ? hitNumber(delta, i) : ''
   const bonus = game.bonus(p)
   const summary = p.dead ? '已离场' : (roleOf(p).archetype || '首领')
   const intentHtml = (!p.dead && p.intent && !netState.active) ? `<div class="intent-badge ${p.intent.cls}">${p.intent.text}</div>` : ''
@@ -440,6 +443,7 @@ function renderPlayer(p, i) {
       ${markTags.length ? `<div class="marks-row">${markTags.join('')}</div>` : `<div class="loadout">${bonus ? `<b>攻+${fmtNum(bonus)}</b>` : ''}<span>${summary}</span></div>`}
     </div>` +
     action('profile:' + i, '', '', 'inspect', `aria-label="查看${heroName(i)}详情"`)
+  if (stand) el.querySelector('.figure').replaceWith(stand)
 }
 
 function renderExpBar() {
@@ -605,15 +609,19 @@ function announceMove(ev) {
     : ev.skill === 'craft' ? '制造' : ev.skill ? '发动' : proxy ? '使用' + ev.from
       : card?.slot ? '装备' : card ? '打出' : '触发'
   // A face-down card stays unnamed until the counter actually triggers.
-  const name = ev.tick || ev.card || skillTitles[ev.skill] || lastMove.title
-  const detail = announce(ev.source, name, card?.art, verb)
+  const name = ev.burned || ev.tick || ev.card || skillTitles[ev.skill] || lastMove.title
+  const detail = announce(ev.source, name, (card || Demo.cards[ev.burned])?.art, ev.burned ? '燃纸' : verb)
   return () => {
     if (ev.trap) {
       announce(ev.target, ev.trap, Demo.cards[ev.trap]?.art, '触发暗置')
       return
     }
     const delta = round1(ev.after?.[ev.target] - ev.before?.[ev.target])
-    if (ev.charging) detail.textContent = '已锁定'
+    if (ev.seal) detail.textContent = heroName(ev.target) + ' 禁用' + ev.seal + '牌'
+    else if (ev.skill === 'burn') detail.textContent = '墨 +1 · 盾 +1'
+    else if (ev.removed) detail.textContent = '拆掉' + ev.removed
+    else if (card?.kind === 'dot') detail.textContent = '每回合 −' + (game.players[ev.target].marks.vuln ? 2 : 1) + ' 血 × 3'
+    else if (ev.charging) detail.textContent = '已锁定'
     else if (ev.negated) detail.textContent = '未命中'
     else if (ev.overclock) detail.textContent = '超频 +1 墨'
     else if (ev.realm && !ev.tick) detail.textContent = ev.slot === 'neutral' ? '中立' : '全队攻 +1'
@@ -642,10 +650,10 @@ function renderCenter() {
   if (flash) { $('middle').replaceChildren(); return }
   if (item) {
     const c = cardDef(item), reason = game.reason(item)
-    const label = game.isProxy(c) ? '选牌' : c.type === '攻击' ? (c.charge ? '蓄力锁定' : '出击') : c.slot ? '装备' : '使用'
+    const label = game.isProxy(c) ? '选牌' : c.slot ? '装备' : '使用'
+    const aim = p.cage ? '拖向自己的囚笼' : c.kind === 'box' ? '拖向自己或敌人' : c.charge ? '拖向敌人蓄力' : '拖向敌人或装备图标'
     const canTrap = game.canTrap(item) && p.ap >= game.trapCost(item, p)
     const pair = game.comboOptions(item.uid)[0]
-    const canBurn = !p.burnedThisTurn
     html = `<div class="preview">
       <h3>${c.name}</h3>
       <p>${details(item)}</p>
@@ -653,10 +661,9 @@ function renderCenter() {
       ${!pair && !p.cage && isAttack(c) && cardHint(c) ? `<p class="pairText">${cardHint(c)}</p>` : ''}
       ${c.trap ? `<p class="pairText">暗置后 · ${trapHelp[c.name]}</p>` : ''}
       <div class="preview-actions">
-        ${action('play', reason || label, '', 'brush', reason ? 'disabled' : '')}
+        ${isAttack(c) ? `<span class="aimHelp">${reason || aim}</span>` : action('play', reason || label, '', 'brush', reason ? 'disabled' : '')}
         ${pair ? action('combo', '一起打', 'attack', 'pill linkPlay') : ''}
         ${c.trap ? action('trap', `暗置 ${game.trapCost(item, p)} 墨`, '', 'pill btn-trap', canTrap ? '' : 'disabled') : ''}
-        ${action('burn', p.burnedThisTurn ? '已燃纸' : '燃纸 +1墨', '', 'pill btn-burn', canBurn ? 'data-tip="燃纸｜消耗这张手牌，获得 1 墨力和 1 护盾。每回合一次。"' : 'disabled')}
         ${action('cancel', '取消', '', 'cancel')}
       </div>
     </div>`
@@ -664,7 +671,7 @@ function renderCenter() {
     const over = game.phase === 'over'
     const status = over ? outcome() : !isMyTurn() ? heroName(game.active) + (netState.active ? ' 思考中' : '行动') : '你的回合'
     html = `<div class="turnBox"><span>第 ${game.round} 轮 · ${game.realmInfo().law}${netState.active ? ' · 🌐联机' : ''}</span><h3 class="turn ornament">${status}</h3></div>`
-    if (isMyTurn() && game.lesson && !p.started && p.turn === 1) html += `<p class="coach">${lessons[game.lesson].hint}</p>`
+    if (isMyTurn() && game.lesson && !p.started && !p.skillUsed && !p.burnedThisTurn && p.turn === (lessons[game.lesson].turn || 1)) html += `<p class="coach">${lessons[game.lesson].hint}</p>`
     else if (game.volley && game.phase === 'play') html = '<div class="turnBox">连招结算中…</div>'
     if (isMyTurn() && game.skill && game.skillOptions().length) {
       html += game.skill === 'boost'
@@ -683,6 +690,10 @@ function cueFor(ev) {
   const cue = cues[c?.art] || { duration: 1000, impact: .35, hold: 300, sound: 'shift' }
   if (ev.trap || ev.overclock || c?.kind === 'realm') return { ...cue, duration: 3000, impact: .4 }
   if (ev.charging) return { ...cue, duration: 2230, impact: .46, sound: 'shift' }
+  if (ev.skill === 'burn') return { ...cue, duration: 2160, impact: .48 }
+  if (ev.skill === 'seal') return { ...cue, duration: 2570, impact: .32 }
+  if (c?.kind === 'dot') return { ...cue, duration: 2800, impact: .42 }
+  if (c?.name === '暴风雨') return { ...cue, duration: 1950, impact: .43 }
   if (!c) return { ...cue, duration: 1640, impact: .46 }
   if (c.family === '生物') return { ...cue, duration: 1960, impact: .61 }
   if (['铁锤','斧头','菜刀'].includes(c.name)) return { ...cue, duration: c.name === '铁锤' ? 1660 : 1330, impact: .55 }
@@ -698,7 +709,13 @@ function durationFor(ev) {
   return (motionOn() ? duration : Math.min(900, duration)) / prefs.speed
 }
 
+function checkHandOverflow() {
+  const hand = $('hand')
+  $('handCount').classList.toggle('scrollable', hand.scrollWidth > hand.clientWidth + 2)
+}
+
 function paint() {
+  dragSystem.cancel()
   $('hint').hidden = true
   if (lastGame !== game) { lastMove = null; lastGame = game }
   document.body.classList.toggle('still', !prefs.motion)
@@ -716,14 +733,21 @@ function paint() {
   renderCenter()
 
   const p = game.players[mySeat()], n = p.hand.length
-  const pileLen = game.mode === 'expedition' ? game.playerPile.length : game.pile.length
-  $('stock').innerHTML = action('pile', `<span class="cardback"></span><span>牌库 <b>${pileLen}</b></span>`, '', 'pile')
-  $('handCount').innerHTML = `<span>手牌 <b>${n}</b>/${Demo.limit}</span>`
+  const stove = $('furnace')
+  stove.disabled = !canUseHand() || p.burnedThisTurn
+  stove.querySelector('strong').textContent = p.burnedThisTurn ? '已燃纸' : '燃纸'
+  stove.classList.toggle('spent',p.burnedThisTurn)
+  const picked = p.hand.find(piece => piece.uid === selected)
+  $('table').classList.toggle('targeting', !!(picked && isAttack(cardDef(picked)) && !game.reason(picked)))
+  $('handCount').innerHTML = action('scroll:-1', '', 'next', 'prev', 'aria-label="向左翻看手牌"')
+    + `<span>手牌 <b>${n}</b>/${Demo.limit}</span>` + action('scroll:1', '', 'next', 'next', 'aria-label="向右翻看手牌"')
   $('hand').style.setProperty('--n', Math.min(8, Math.max(5, n)))
   $('hand').classList.toggle('many', n > 6)
-  const scroll = $('hand').scrollLeft
+  const scroll = $('hand').scrollLeft, scrollY = $('hand').scrollTop
   $('hand').innerHTML = p.hand.map(c => cardView(c)).join('') || `<div class="empty">${p.dead ? '观战中' : '暂无手牌'}</div>`
   $('hand').scrollLeft = scroll
+  $('hand').scrollTop = scrollY
+  checkHandOverflow()
 
   const over = game.phase === 'over', waiting = !isMyTurn()
   const orbs = Array.from({ length: Math.max(p.maxAp, p.ap) }, (_, idx) => `<i class="ap-orb ${idx < p.ap ? 'full' : ''}"></i>`).join('')
@@ -958,14 +982,14 @@ function skillPanel() {
   const craft = game.skill === 'craft'
   const list = opts.map((o, i) => craft
     ? action('skillUse:' + i, `<img src="${imageFor('art' + Demo.cards[o.name].art)}" alt=""><span><b>${o.name}</b><small>${Demo.cards[o.name].desc}</small></span>`, '', 'entry')
-    : action('skillUse:' + i, `${heroName(o.side)} · 禁${o.name}`, '', 'pill')).join('')
+    : action('skillUse:' + i, `${heroName(o.side)} · 禁用${o.name}牌`, '', 'pill')).join('')
   panel(skillTitles[game.skill], `<p>${roleOf(game.current).skill}</p><div class="${craft ? 'catalog transformations' : 'row'}">${list}</div>`, craft)
 }
 
 function setupPanel() {
   panel('自由对战',
     `<div class="row">${[2, 4].map(n => action('count:' + n, n === 4 ? '四人组队 · 2 对 2' : '双人单挑 · 1 对 1', '', 'pill' + (setup.count === n ? ' on' : ''))).join('')}</div>
-     <p>选一名角色，打倒所有对手获胜。先手有 2 墨，其他人有 3 墨。点击或拖动手牌出招。</p>
+     <p>选一名角色，打倒所有对手获胜。先手有 2 墨，其他人有 3 墨。拖牌瞄准对手或装备，拖进左下方火炉燃纸。</p>
      <label>开局空间　<select id="initialMap">${Realms.map(r => `<option value="${r.key}" ${r.key === setup.scene ? 'selected' : ''}>${r.name} · ${r.law}</option>`).join('')}</select></label>
      <div class="row between"><small>顶部「对战模式」可切换玩法</small>${action('start', '抽取角色开战', '', 'brush')}</div>`)
 }
@@ -1035,7 +1059,7 @@ function show(name, arg) {
         ['先看右上角', '出牌要花墨力，点手牌或拖给目标。每回合摸 3 张，结束时多于 8 张要弃掉。击倒所有对手就赢。'],
         ['能一起打的牌会亮起', '选牌后点「一起打」，或逐张打出。每一击单独计算防御和暗置，目标倒下就停止。'],
         ...Object.values(comboRules).map(r => [r.title, r.hint]),
-        ['防具和护盾', '防具先挡，护盾再挡，剩下才扣血。也可以点出击，单独拆掉敌人的装备。'],
+        ['防具和护盾', '防具先挡，护盾再挡，剩下才扣血。把攻击牌拖到敌方装备图标上，瞄准后松手就能单独攻击它。'],
         ['暗置和蓄力', '暗置最多两张，挨打时自动翻开一张。蓄力攻击下回合落地，可用梦游、麻醉剂或拦截导弹打断。'],
         ['看不懂时', '点人物身边的图标或血条下的状态，点顶部场地看法则。左侧显示出牌播报。点顶部「战报」可回看上一招和详细结算。']
       ]
@@ -1220,7 +1244,12 @@ function camera(ev, cue, point, origin, card) {
   }
   if (power || ev.charging || ev.skill) {
     const legend = $('legend')
-    legend.textContent = ev.trap ? '暗置触发' : lastMove.title
+    legend.textContent = ev.trap ? '暗置触发' : ev.seal ? '禁用' + ev.seal + '牌' : lastMove.title
+    if (ev.seal || ev.skill === 'burn') {
+      const caption = document.createElement('small')
+      caption.textContent = ev.seal ? heroName(ev.target) + ' · 持续一个行动回合' : '墨力 +1　护盾 +1'
+      legend.append(caption)
+    }
     legend.dataset.kind = lastMove.effect
     animateShot(legend, [
       { opacity:0, transform:'translateY(-15%) scale(1.65) rotate(-6deg)' },
@@ -1277,6 +1306,17 @@ function startPlayback(ev, previous) {
     animations: [], total: durationFor(ev) * speed, elapsed: 0, epoch: performance.now(), frame: 0
   }
   const reveal = stageStatuses(moving ? previous : null)
+  // Aim at the old icon before the destroyed gear disappears on contact.
+  if (ev.slot && card && isAttack(card) && !ev.negated) {
+    const gear = document.querySelector(`.gearIcon[data-act="gear:${ev.target}-${ev.slot}"]`)
+    if (gear) {
+      const rect = gear.getBoundingClientRect(), area = $('battleFx').getBoundingClientRect()
+      point.x = (rect.left+rect.width/2-area.left)/area.width
+      point.y = (rect.top+rect.height/2-area.top)/area.height
+      point.scale *= .72
+      gear.classList.add('aimed')
+    }
+  }
   const updateNotice = announceMove(ev)
   if (moving) camera(ev, cue, point, origin, card)
   const wide = ['acid','sacrifice','medics'].includes(card?.kind)
@@ -1572,12 +1612,20 @@ function act(key) {
     case 'campRemoveMenu': openCampRemoveMenu(); break
     case 'campApplyRemove':
       expedition.campRemove(+b); openExpeditionPanel(); break
+    case 'scroll':
+      $('hand').scrollBy({ left: Number(b) * $('hand').clientWidth * .72, behavior: motionOn() ? 'smooth' : 'instant' })
+      break
     case 'hand':
-      if (!isMyTurn() || game.phase !== 'play' || flash || game.volley) return
+      if (!canUseHand()) return
       battleAudio.paper(selected === +b ? 'place' : 'slide')
       selected = selected === +b ? null : +b
       paint(); break
     case 'cancel': selected = null; paint(); break
+    case 'furnace':
+      if (!canUseHand() || game.current.burnedThisTurn) break
+      if (selected != null) burn(selected)
+      else hintAt($('furnace'))
+      break
     case 'play': {
       if (!isMyTurn() || selected == null || flash) break
       const piece = game.current.hand.find(c => c.uid === selected)
@@ -1590,12 +1638,6 @@ function act(key) {
         if (!sendGuestAction({ kind: 'trap', uid: selected })) advance(game.setTrap(selected))
       }
       break
-    case 'burn':
-      if (isMyTurn() && selected != null && !flash) {
-        if (!sendGuestAction({ kind: 'burn', uid: selected })) advance(game.burnCard(selected))
-      }
-      break
-    case 'as': chooseTarget(b); break
     case 'target': {
       const item = game.current.hand.find(c => c.uid === selected)
       const c = chosenAs ? Demo.cards[chosenAs] : cardDef(item)
@@ -1647,42 +1689,55 @@ function act(key) {
   }
 }
 
+function canUseHand() {
+  return !modal.open && isMyTurn() && game.phase === 'play' && !flash && !game.volley
+}
+
+function burn(uid) {
+  if (!sendGuestAction({ kind:'burn', uid })) advance(game.burnCard(uid))
+}
+
+function playAt(uid, side, slot) {
+  const piece = game.current.hand.find(c => c.uid === uid)
+  if (!canUseHand() || !piece || game.reason(piece)) return
+  const c = cardDef(piece)
+  const options = game.targets(c)
+  if (side == null && options.length > 1) {
+    selected = uid
+    return chooseTarget()
+  }
+  const target = side == null ? options[0] : options.find(t => t.side === side && t.slot === slot)
+  if (!target) return
+  if (!sendGuestAction({ kind:'play', uid, as:null, ...target })) {
+    advance(game.play(uid,null,target.side,target.slot))
+  }
+}
+
 const dragSystem = createCardDragSystem({
   getGame: () => game,
   getMySeat: mySeat,
-  canInteract: () => !modal.open && isMyTurn() && game.phase === 'play' && !flash && !game.volley,
+  canInteract: canUseHand,
   onSound: name => { battleAudio.unlock(); battleAudio.paper(name) },
-  onBurn: uid => { if (!sendGuestAction({ kind: 'burn', uid })) advance(game.burnCard(uid)) },
-  onTrap: uid => { if (!sendGuestAction({ kind: 'trap', uid })) advance(game.setTrap(uid)) },
+  onBurn: burn,
+  onTrap: uid => { if (!sendGuestAction({ kind:'trap', uid })) advance(game.setTrap(uid)) },
   onProxy: uid => { selected = uid; proxyPanel() },
-  onPlay: (uid, side) => {
-    const piece = game.current.hand.find(c => c.uid === uid)
-    if (!piece) return
-    const c = cardDef(piece)
-    if (side != null) {
-      const opts = game.targets(c).filter(t => t.side === side)
-      const direct = opts.find(t => t.slot === '' || t.slot === 'cage') || opts[0]
-      if (direct) {
-        if (!sendGuestAction({ kind: 'play', uid, as: null, side: direct.side, slot: direct.slot })) {
-          advance(game.play(uid, null, direct.side, direct.slot))
-        }
-      }
-    } else {
-      const opts = game.targets(c)
-      if (opts.length === 1) {
-        if (!sendGuestAction({ kind: 'play', uid, as: null, side: opts[0].side, slot: opts[0].slot })) {
-          advance(game.play(uid, null, opts[0].side, opts[0].slot))
-        }
-      } else { selected = uid; chooseTarget() }
-    }
-  }
+  onPlay: playAt
 })
 
+window.addEventListener('resize', checkHandOverflow)
 document.addEventListener('visibilitychange', () => battleAudio.visibility(prefs, battleStage(game)))
 document.addEventListener('pointerdown', () => { battleAudio.unlock(); refreshAudio() }, { once: true })
 document.addEventListener('click', e => {
-  if (dragSystem.shouldSuppressClick()) return
+  if (dragSystem.shouldSuppressClick(e)) return
   const btn = e.target.closest('button[data-act]')
+  // Two taps offer the same exact targeting to keyboard and touch players.
+  if (btn && canUseHand() && $('table').classList.contains('targeting')) {
+    const [kind,arg] = btn.dataset.act.split(':')
+    if (kind === 'profile' || kind === 'gear') {
+      const [side,slot] = arg.split('-')
+      return playAt(selected,+side,slot || (game.current.cage ? 'cage' : ''))
+    }
+  }
   if (btn) { act(btn.dataset.act); return }
   if (e.target === modal && !['choices', 'expedition'].includes(mode)) closePanel()
 })
@@ -1712,7 +1767,7 @@ function openWelcomePanel() {
 
 function hintAt(el) {
   const box = $('hint')
-  if (!el || modal.open || !document.getElementById('dragLayer').hidden) { box.hidden = true; return }
+  if (!el || modal.open || flash || !$('dragLayer').hidden || el.disabled) { box.hidden = true; return }
   const [title, detail] = el.dataset.tip.split('｜')
   box.replaceChildren()
   const heading = document.createElement('b')

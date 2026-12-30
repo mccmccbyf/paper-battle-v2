@@ -280,11 +280,6 @@ nav button.pill.on {
   color: #f3e8ff !important;
   border: 1px solid #c3a6ff !important;
 }
-.btn-burn {
-  background: linear-gradient(135deg, #7a3316, #b54d1d) !important;
-  color: #fff2dc !important;
-  border: 1px solid #ffb370 !important;
-}
 
 /* 肉鸽远征地图与奖励弹窗 */
 .exp-map {
@@ -441,9 +436,6 @@ nav button.pill.on {
   border-color: #ffd56b !important;
   transition: box-shadow 0.15s;
 }
-.drag-ghost-card.docked {
-  transform: translate(-50%, -50%) scale(1.06);
-}
 .drag-ghost-card.ready-glow {
   box-shadow: 0 22px 44px rgba(0, 0, 0, 0.6), 0 0 32px rgba(255, 224, 110, 0.95) !important;
   border-color: #fff0a8 !important;
@@ -502,27 +494,11 @@ nav button.pill.on {
   box-shadow: 0 0 28px rgba(184, 138, 255, 0.85);
 }
 
-.burn-zone {
-  bottom: 245px;
-  right: 24px;
-  min-width: 148px;
-  background: rgba(128, 42, 16, 0.78);
-  border: 2px dashed #ffa666;
-  color: #fff0dc;
-}
-.burn-zone.hot {
-  transform: scale(1.1);
-  background: rgba(186, 60, 18, 0.94);
-  border-style: solid;
-  box-shadow: 0 0 28px rgba(255, 138, 56, 0.88);
-}
-
 /* 瞄准目标高亮与悬浮伤害气泡 */
 .fighter.drop-target-valid {
   filter: drop-shadow(0 0 12px rgba(255, 210, 102, 0.55));
 }
 .fighter.drop-target-active {
-  transform: scale(1.05);
   filter: drop-shadow(0 0 22px rgba(255, 68, 42, 0.95));
   transition: transform 0.12s, filter 0.12s;
 }
