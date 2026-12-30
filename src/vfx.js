@@ -1,8 +1,8 @@
 /* 纸上风云 Canvas 招式特效 + 电子化元素反应/倍速支持 */
-import { cues } from './audio.js'
+import { choreography } from './choreography.js'
 
 const forged = ['axe', 'hammer', 'cleaver', 'spear']
-const specialMoves = [...forged, 'club', 'meteor', 'bolt', 'tornado', 'shift']
+const specialMoves = [...forged, 'club', 'meteor', 'bolt', 'tornado']
 let strikeTextures
 
 function emissionMap(image) {
@@ -125,7 +125,7 @@ function createStrikes(ctx, imageFor) {
   }
 
   function mace(t, age, x, y, h, size) {
-    const vis = ease(t / .2) * (1 - ease((age - .49) / .51)), pos = macePose(t, x, h, size)
+    const vis = ease(t / .2) * (1 - ease((age - .49) / .51)), pos = macePose(t, x, y / .425, size)
     if (age > 0) { glow(x, y, size * .52, '#200e07', .83 * (1 - age)); layer('embers', 0, x, y, size * (.6 + age * 1.32), .06 * age, (1 - age) * .86) }
     layer('mace', pos.index, pos.x, pos.y, pos.length, pos.angle, vis)
     if (age <= 0) return
@@ -172,14 +172,48 @@ function createStrikes(ctx, imageFor) {
   function weapon(name, t, age, x, y, size) {
     const stab = name === 'spear', heavy = name === 'hammer', cut = name === 'cleaver'
     const rise = ease(t / .38), drive = clamp((t - .29) / .71), power = drive ** (heavy ? 3.6 : 2.6)
-    const bounce = Math.sin(age * 4.5) * Math.exp(-age * 4), scale = size * (cut ? .66 : stab ? 1.07 : .91)
+    const bounce = Math.sin(age * (heavy ? 7 : 4.5)) * Math.exp(-age * (heavy ? 3 : 4)), scale = size * (cut ? .78 : stab ? 1.07 : .91)
     const fade = ease(t * 7) * (1 - ease((age - .38) * 1.61)), angle = stab ? -.14 : -(heavy ? 1.66 : cut ? 1.17 : 1.94)
     const grip = stab ? .41 : .22, drop = stab ? -.053 : heavy ? .225 : cut ? .17 : .25
     const a = stab ? angle + (1 - power) * .22 : angle * (.74 + .26 * rise) * (1 - power) - bounce * .75
     const xx = x - scale * grip * (stab ? 1 : Math.cos(a)) - (1 - power) * size * (.59 + .17 * rise) - size * (stab ? .85 * ease(age) : age * .16)
     const yy = y - scale * drop + (1 - power) * size * (stab ? .18 : .16 * rise) - size * .16 * bounce + age * age * size * .29
+    const edge = heavy ? '#ffac4d' : cut ? '#b8ffff' : '#ffde87'
+    if (drive > .23 && age < .48) {
+      // A narrow, tapered crescent follows the blade from its apex.
+      const reach = ease((drive-.23)/.77)
+      ctx.save()
+      ctx.translate(x-size*.51, y+size*.09)
+      ctx.rotate(-1.61 + reach*1.49)
+      ctx.scale(size,size)
+      ctx.globalAlpha = reach*(1-ease(age*2.1))
+      ctx.globalCompositeOperation = 'lighter'
+      const gradient=ctx.createLinearGradient(-.36,-.57,.59,0)
+      gradient.addColorStop(0,edge+'00'); gradient.addColorStop(.83,edge+'93'); gradient.addColorStop(1,'#ffffed')
+      ctx.fillStyle=gradient
+      ctx.fill(new Path2D('M-.56 -.43 C.05 -.75 .5 -.6 .59 -.02 Q.26 -.58 -.56 -.43'))
+      ctx.lineWidth=.006; ctx.strokeStyle='#fff9dd'
+      ctx.stroke(new Path2D('M-.26 -.561 Q.44 -.77 .6 -.059 M.31 -.493 Q.56 -.315 .625 -.09'))
+      ctx.restore()
+    }
     layer(name, 11 * clamp(clamp(t) * .8 + age * .2), xx, yy, scale * (1 + .14 * Math.sin(Math.PI * drive)), a, fade)
     if (!age) return
+    if (heavy) {
+      const radius=size*(.06+.65*(1-(1-age)**4))
+      ctx.save()
+      ctx.globalAlpha=1-ease(age*1.55)
+      ctx.shadowBlur=12; ctx.shadowColor='#ff9336';ctx.strokeStyle='#ffdb8e'
+      ctx.lineWidth=size*.012*(1-age)
+      ctx.beginPath();ctx.ellipse(x,y,radius,radius*.3,0,0,2*Math.PI);ctx.stroke()
+      ctx.restore()
+      layer('embers',3,x,y+size*.05,size*(.78+age*1.52),0,1-ease(age*1.6),.42)
+    } else {
+      const d=size*(.35+.25*age)
+      ctx.save()
+      ctx.shadowColor=edge;ctx.shadowBlur=11
+      stroke([[x-d,y-d*.52],[x+d*.63,y+d*.33]],'#fff',size*.011,1-ease(age*3))
+      ctx.restore()
+    }
     const color = stab ? '#acdeff' : cut ? '#fff1b5' : '#ffbc65'
     glow(x, y, size * .35, color, 1 - ease(age * 3.5))
     layer('embers', 2, x, y - size * .12, size * (.38 + age * .67), stab ? 1.27 : cut ? .26 : -.21, 1 - ease(age * 1.8))
@@ -199,24 +233,10 @@ function createStrikes(ctx, imageFor) {
     if (age > 0) debris(x, y, size, age, 58, '#eee0bf', 1.3)
   }
 
-  function portal(progress, contact, w, h) {
-    const t = progress / contact, age = clamp((progress - contact) / (1 - contact))
-    const x = w * .5, y = h * .415, size = Math.min(w * .43, h * .8)
-    const power = ease(t * 2) * (1 - ease(age * 1.04)), radius = size * (.13 + .26 * ease(t) + 1.55 * age ** 1.17)
-    glow(x, y, size * .85, '#00293e', power * .94)
-    ctx.save(); ctx.globalCompositeOperation = 'lighter'
-    for (let j = 0; j < 4; j++) {
-      ctx.save(); ctx.translate(x, y); ctx.rotate(progress * 3.4 + j * 1.5)
-      ctx.strokeStyle = j % 2 ? '#ffbd5e' : '#8feeff'; ctx.globalAlpha = power * .83; ctx.lineWidth = 1.5 + j * .3
-      ctx.beginPath(); ctx.arc(0, 0, radius * (1 + j * .052), 0, 2 * Math.PI); ctx.stroke(); ctx.restore()
-    }
-    glow(x, y, size * (.27 + age * 1.8), '#dafaff', Math.exp(-((t - 1) ** 2) * 29))
-    ctx.restore()
-  }
+
 
   function render(name, result, progress, contact, width, height) {
     const left = result.point ? result.point.x < .5 : result.target === 0
-    if (name === 'shift') return portal(progress, contact, width, height)
     const h = height * (width < height * 1.32 ? .98 : 1.04)
     const size = Math.min(h * .77, width * .47) * (result.point?.scale || 1)
     const x = width * (result.point ? (left ? 1 - result.point.x : result.point.x) : .756)
@@ -232,17 +252,19 @@ function createStrikes(ctx, imageFor) {
     if (result.blocked && age > 0) barrier(x, y, size, age, result.barrier === '水屏障')
     ctx.restore()
   }
-  return { render }
+  function explosion(x, y, size, age) {
+    layer('blast', 3, x, y - size * .12 * age, size * (.8 + age * 1.35), .1 * age, Math.sin(age * Math.PI))
+    layer('blast', 1, x, y, size * (.2 + 1.35 * ease(age * 2)), .1 * age, 1 - ease(age))
+  }
+  return { render, explosion, glow, stroke, layer, debris, barrier }
 }
 
 const spriteCache = new Map()
 export function createBattleEffects(canvas, imageFor) {
   const ctx = canvas.getContext('2d')
   const strikes = createStrikes(ctx, imageFor)
-  let frameId = 0, start
 
   function stop() {
-    cancelAnimationFrame(frameId)
     ctx.clearRect(0, 0, canvas.width, canvas.height)
     canvas.removeAttribute('data-effect')
   }
@@ -274,70 +296,40 @@ export function createBattleEffects(canvas, imageFor) {
     ctx.drawImage(layer, -size / 2, -size / 2, size, size); ctx.restore()
   }
 
-  const clamp = n => Math.max(0, Math.min(1, n))
-  const mix = (a, b, n) => a + (b - a) * n
-
-  function play(result, art, speed = 1) {
+  const cast = choreography(ctx, strikes, imageFor)
+  function play(result, card, cue) {
     stop()
-    if (!result.studio && matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    const cue = cues[art] || { name: 'art' + art, attack: true, color: '#e76124', duration: 1200, impact: .5 }
-    const duration = cue.duration / speed
-    const area = canvas.getBoundingClientRect(), ratio = Math.min(window.devicePixelRatio || 1, 2)
+    const { name, impact } = cue
+    const icon = card ? sprite(card.art) : null
+    const area = canvas.getBoundingClientRect()
+    const ratio = Math.min(window.devicePixelRatio || 1, 2)
     canvas.width = Math.round(area.width * ratio); canvas.height = Math.round(area.height * ratio)
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
-    const width = area.width, height = area.height
-    const x = width * (result.point?.x ?? (result.target === 0 ? .253 : .747))
-    const origin = width * (result.origin?.x ?? (result.source === 0 ? .247 : .753))
-    const y = height * (result.point?.y ?? .48)
-    const size = Math.min(width * .28, height * .64, 300) * (result.point?.scale || 1)
-    const facing = origin < width / 2 ? 1 : -1
-    const layer = sprite(art)
-    const { name, color, impact } = cue
-    canvas.dataset.effect = name
-
-    function draw(now) {
-      const time = clamp((now - start) / duration)
-      const windup = clamp(time / impact)
-      const age = clamp((time - impact) / (1 - impact))
-      const hold = (cue.hold || 0) / speed / (duration * (1 - impact))
-      const exit = clamp((age - hold) / Math.max(0.01, 1 - hold))
-      const fade = (1 - exit) * Math.min(time * 15, 1)
-      ctx.clearRect(0, 0, width, height)
-
-      if (specialMoves.includes(name) && !['spear'].includes(name)) {
-        strikes.render(name, result, time, impact, width, height)
-      } else if (cue.attack) {
-        const arc = Math.sin(Math.PI * windup)
-        const px = mix(origin, x, windup * windup)
-        const py = mix(height * (result.origin?.y ?? .48), y, windup) - size * .38 * arc
-        ctx.save(); ctx.shadowColor = color; ctx.shadowBlur = 14
-        prop(layer, px, py, size * (.42 + .33 * windup) * (1 + .2 * age), -.38 * arc * facing, fade)
-        ctx.restore()
+    const w = area.width, h = area.height
+    const x = w * result.point.x, y = h * result.point.y
+    const ox = w * result.origin.x, oy = h * result.origin.y
+    const s = Math.min(w * .54, h * .84, 500) * result.point.scale
+    canvas.dataset.effect = name || result.skill || 'tick'
+    let ended = false
+    return time => {
+      if (ended) return
+      if (time >= 1) { ended = true; stop(); return }
+      ctx.clearRect(0, 0, w, h)
+      const u = Math.min(1, time / impact)
+      const a = Math.max(0, (time-impact) / (1-impact))
+      const pose = { x,y,ox,oy,w,h,s,u,a,time,card,result,icon,prop }
+      ctx.save()
+      if (!result.charging && !result.negated && specialMoves.includes(name) && name !== 'spear') {
+        strikes.render(name, result, time, impact, w, h)
+        if (result.combos?.some(c => c.key === 'blast') && a > 0) strikes.explosion(x,y,s,a)
       } else {
-        ctx.save(); ctx.shadowColor = cue.heal ? '#95ffb9' : '#ffdf92'; ctx.shadowBlur = 14
-        prop(layer, x, y + size * .15 * Math.cos(time * Math.PI), size * (.45 + .29 * windup), 0, fade)
-        ctx.restore()
+        if (result.targets) {
+          for (const target of result.targets) cast({ ...pose, x: w*target.x, y: h*target.y })
+        } else cast(pose)
+        if (result.blocked && a > 0) strikes.barrier(x,y,s,a,result.barrier === '水屏障')
       }
-
-      // 电子化元素反应浮动醒目标语
-      if (age > 0 && result.reactions?.length) {
-        ctx.save()
-        ctx.font = 'bold ' + Math.max(18, Math.round(size * .11)) + 'px "Ma", serif'
-        ctx.textAlign = 'center'
-        ctx.shadowColor = '#140c06'; ctx.shadowBlur = 8
-        ctx.fillStyle = '#ffe57f'
-        ctx.globalAlpha = Math.max(0, 1 - age * 1.1)
-        result.reactions.forEach((txt, idx) => {
-          ctx.fillText(txt, x, y - size * (.32 + age * .25) - idx * 28)
-        })
-        ctx.restore()
-      }
-
-      if (time < 1) frameId = requestAnimationFrame(draw)
-      else stop()
+      ctx.restore()
     }
-    start = performance.now()
-    frameId = requestAnimationFrame(draw)
   }
   return { play, stop }
 }

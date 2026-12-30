@@ -74,7 +74,8 @@ export function createBattleAudio() {
 
   function decode(name) {
     if (!buffers.has(name)) {
-      const task = fetch('assets/audio/' + name + '.mp3')
+      const path = 'assets/audio/' + name + '.mp3'
+      const task = fetch(globalThis.paperAssets?.[path] || path)
         .then(r => r.ok ? r.arrayBuffer() : null)
         .then(bytes => bytes ? ctx.decodeAudioData(bytes) : null)
         .catch(() => { buffers.delete(name); return null })

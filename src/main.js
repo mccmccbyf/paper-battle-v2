@@ -1,6 +1,8 @@
 /* 纸上风云 V2.0 主入口：整合深度对战、肉鸽远征、视觉渲染与交互 */
 import { Records, Demo, Realms, Relics, RedPenUpgrades } from './data.js'
-import { DuelV2, roleOf, cardDef, isAttack, round1, fmtNum } from './engine.js'
+import { practice, lessons, statuses, inkHelp, cardHint, trapHelp } from './guide.js'
+import { startLandscape, playReaction, stopReaction } from './scenes.js'
+import { DuelV2, roleOf, cardDef, isAttack, round1, fmtNum, isMech, comboRules } from './engine.js'
 import { Expedition } from './expedition.js'
 import { cues, createBattleAudio, battleStage } from './audio.js'
 import { createBattleEffects } from './vfx.js'
@@ -8,7 +10,10 @@ import { createCardDragSystem } from './drag.js'
 import { createNetSession } from './net.js'
 
 const $ = id => document.getElementById(id)
-const imageFor = name => 'assets/' + name + '.webp'
+const imageFor = name => {
+  const path = name === 'art94' ? 'assets/shark.svg' : name === 'art95' ? 'assets/boar.svg' : 'assets/' + name + '.webp'
+  return globalThis.paperAssets?.[path] || path
+}
 const artLabel = (id, skin = 0) => 'roster/' + String(id).padStart(2, '0') + '-' + skin
 const realmOf = key => Realms.find(x => x.key === key) || Realms[0]
 const sceneImage = key => imageFor('scenes/' + key)
@@ -71,8 +76,7 @@ function standee(id) {
 }
 function figure(id, right = false) {
   const reversed = [23, 18].includes(id) !== right
-  const fallback = imageFor(artLabel(id, 0))
-  return `<img class="figure${reversed ? ' flip' : ''}" data-figure="${id}" src="${fallback}" draggable="false" alt="${Records.characters[id - 1]?.name || ''}">`
+  return `<img class="figure${reversed ? ' flip' : ''}" data-figure="${id}" draggable="false" alt="${Records.characters[id - 1]?.name || ''}">`
 }
 function mountFigures(parent) {
   for (const node of parent.querySelectorAll('[data-figure]')) {
@@ -93,13 +97,15 @@ let game = (() => {
   if (saved?.version === 20) {
     try { return DuelV2.restore(saved) } catch {}
   }
-  return new DuelV2({ count: 2, scene: 'peak' })
+  return practice('blast')
 })()
 
 const battleAudio = createBattleAudio()
 const battleEffects = createBattleEffects($('battleFx'), imageFor)
 const modal = $('modal')
 const net = createNetSession()
+const terrain = startLandscape($('weather'), motionOn)
+let lastMove = null, lastGame = null
 
 let netState = { active: false, role: null, mySeat: 0, roomCode: '', inviteUrl: '', status: '未联机', ping: null }
 const mySeat = () => netState.active ? netState.mySeat : 0
@@ -165,15 +171,16 @@ function handlePeerMessage(msg) {
     stopDraftRetry()
     draftState = null
     game = DuelV2.restore(msg.state)
-    if (modal.open && ['pvp', 'draft', 'choices', 'target', 'proxy', 'skill'].includes(mode)) {
+    if (modal.open && ['pvp', 'draft', 'choices', 'target', 'proxy', 'skill', 'combo'].includes(mode)) {
       modal.close(); mode = ''
     }
     advance(msg.event || null, true)
   } else if (netState.role === 'host' && msg.type === 'action') {
     // 校验是否为客机回合或客机决策阶段
-    if (game.actor !== 1) return
+    if (game.actor !== 1 || (game.volley && game.phase === 'play')) return
     let ev = null
-    if (msg.kind === 'play') ev = game.play(msg.uid, msg.as ?? null, msg.side, msg.slot)
+    if (msg.kind === 'combo') ev = game.startCombo(msg.ids, msg.side)
+    else if (msg.kind === 'play') ev = game.play(msg.uid, msg.as ?? null, msg.side, msg.slot)
     else if (msg.kind === 'trap') ev = game.setTrap(msg.uid)
     else if (msg.kind === 'burn') ev = game.burnCard(msg.uid)
     else if (msg.kind === 'skill') ev = game.activate(msg.index)
@@ -187,7 +194,7 @@ function handlePeerMessage(msg) {
   }
 }
 
-let selected = null, flash = null, timer, contactTimer, selection = [], mode = '', tab = '战斗卡', filter = '全部', setup = { count: 2, scene: 'peak' }, chosenAs = null
+let selected = null, flash = null, timer, playback, selection = [], mode = '', tab = '战斗卡', filter = '全部', setup = { count: 2, scene: 'peak' }, chosenAs = null
 let campUpgradeTarget = null, campUpgradeChoices = []
 let draftState = null
 let pvpDraft = { hostHero: null, guestHero: null, scene: 'peak' }
@@ -323,8 +330,9 @@ function equipmentRing(p) {
     const y = Math.floor(idx / 2) - (count - 1) / 2
     const label = `${item.name} · ${item.stat}`
     const content = `<img draggable="false" alt="" src="${imageFor('art' + item.art)}">${item.badge != null ? `<b>${item.badge}</b>` : ''}`
-    return action(`gear:${p.side}-${item.slot}`, content, '', `gearIcon ${item.slot}`,
-      `title="${label}" style="--side:${idx % 2 ? 1 : -1};--y:${y};--bend:${Math.abs(y)}"`)
+    const fresh = flash && (item.name === flash.card || item.name === flash.trap || item.slot === 'trap' && flash.skill === 'trap') && p.side === flash.target
+    return action(`gear:${p.side}-${item.slot}`, content, '', `gearIcon ${item.slot}${fresh ? ' attaching' : ''}`,
+      `aria-label="${label}" data-tip="${label}｜${item.detail}" style="--side:${idx % 2 ? 1 : -1};--y:${y};--bend:${Math.abs(y)}"`)
   }).join('')}</div>`
 }
 
@@ -341,13 +349,13 @@ function refreshAudio() { battleAudio.update(prefs, battleStage(game)) }
 function syncNav() {
   const enabled = prefs.music || prefs.sound
   $('nav').innerHTML =
-    action('pvp', netState.active ? `<span>🌐 联机${pingBadge()}</span>` : `<span>🌐 联机对战</span>`, '', netState.active ? 'pill on' : 'pill') +
-    action('expedition', '<span>🗺️ 纸上远征</span>', '', 'pill on') +
-    action('setup', '<span>⚔️ 自由对战</span>', '', 'pill') +
-    action('speed', `<span>⚡ ${prefs.speed}x</span>`, '', 'pill') +
-    action('library', '<span>图鉴</span>', 'book') +
-    action('history', '<span>战报</span>', 'log') +
-    action('help', '<span>V2规则</span>', 'help') +
+    action('welcome', '<span>对战模式</span>', 'attack', 'modes') +
+    action('practice', '<span>练习场</span>', 'skill', 'training') +
+    (netState.active ? action('pvp', '<span>联机' + pingBadge() + '</span>') : '') +
+    action('speed', `<span>${prefs.speed === .7 ? '慢速' : prefs.speed === 1 ? '正常' : '快速'} ▾</span>`, '', 'speed', 'data-tip="演出速度｜点击切换慢速、正常、快速。左侧出牌播报会停留约 3 秒。"') +
+    action('library', '<span>图鉴</span>', 'book', 'library', 'aria-label="图鉴"') +
+    action('history', '<span>战报</span>', 'log', 'logs', 'aria-label="战报"') +
+    action('help', '<span>玩法</span>', 'help', 'rules', 'aria-label="玩法"') +
     action('audio', '', enabled ? 'volume' : 'mute', 'audio', `title="${enabled ? '静音' : '开启声音'}"`)
 }
 
@@ -361,15 +369,21 @@ function paintRealm(field, animate = false) {
     stage.dataset.scene = realm.key
     stage.prepend(next)
     if (animate && old && old.animate) {
-      old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 600, fill: 'forwards' }).finished.then(() => old.remove())
-      next.animate([{ clipPath: 'circle(0% at 50% 50%)' }, { clipPath: 'circle(80% at 50% 50%)' }], { duration: 650, easing: 'cubic-bezier(.15,.68,.3,1)' })
+      // Keep the previous landscape behind the expanding portal.
+      stage.append(next)
+      animateShot(next, [
+        { clipPath: 'circle(0% at 50% 50%)' },
+        { clipPath: 'circle(90% at 50% 50%)' }
+      ], 1000, playback.elapsed)
+      playback.oldScene = old
     } else old?.remove()
     $('table').style.setProperty('--glint', realm.tint)
-    $('dust').innerHTML = Array.from({ length: 22 }, (_, n) => `<i style="left:${(n * 131) % 97}%;animation-delay:-${n * .91}s;animation-duration:${4 + (n * 71 % 9)}s"></i>`).join('')
+    terrain(realm.key)
   }
-  const ownerTxt = field.team === null ? '中立' : (field.team === 0 ? '我方攻+1' : '敌方攻+1')
+  const ownerTxt = field.team === null ? '中立' : (field.team === game.players[mySeat()].team ? '我方攻击 +1' : '敌方攻击 +1')
+  $('location').dataset.tip = realm.name + ' · ' + ownerTxt + '｜' + realm.lawDesc
   $('location').innerHTML = `${icon('world')}${realm.name} · ${realm.law} <span>⌄</span>`
-  $('advantage').textContent = `[${ownerTxt}] ${realm.lawDesc}`
+  $('advantage').textContent = `${ownerTxt}  ·  ${realm.lawDesc}`
 }
 
 function gearText(piece) {
@@ -385,59 +399,45 @@ function renderPlayer(p, i) {
   const el = $('p' + slotIdx)
   el.hidden = false
   el.dataset.side = String(i)
-  const delta = flash?.before ? round1(p.hp - flash.before[i]) : 0
+  const shownHp = flash?.after?.[i] ?? p.hp
+  const delta = flash?.before ? round1(shownHp - flash.before[i]) : 0
   const shield = p.gear.shield
   const totalShield = round1((shield ? shield.hp : 0) + (p.guard || 0))
-  const totalCap = Math.max(p.max, round1(p.hp + totalShield))
-  const pct = Math.max(0, Math.min(100, (p.hp / totalCap) * 100))
-  const priorHp = Math.max(0, round1(p.hp - delta))
-  const priorPct = Math.max(pct, Math.min(100, (priorHp / totalCap) * 100))
+  const totalCap = Math.max(p.max, round1(shownHp + totalShield))
+  const pct = Math.max(0, Math.min(100, (shownHp / totalCap) * 100))
+  const priorHp = Math.max(0, round1(shownHp - delta))
+  const priorPct = Math.min(100, (priorHp / totalCap) * 100)
   const shieldPct = Math.max(0, Math.min(100 - pct, (totalShield / totalCap) * 100))
   const ring = totalShield > 0 ? `<div class="shieldState ${shield?.uses ? 'waterState' : 'steelState'}"><i style="--ring:0"></i></div>` : ''
   const hit = delta ? `<strong class="hit ${delta > 0 ? 'healed' : ''}">${delta > 0 ? '+' : ''}${fmtNum(delta)}</strong>` : ''
-  const gear = Object.values(p.gear).map(gearText)
   const bonus = game.bonus(p)
-  const summary = p.dead ? '已离场' : gear.length ? gear[0] + (gear.length > 1 ? ` 等${gear.length}件` : '') : (roleOf(p).archetype || '首领')
-
-  // 意图预告 + 蓄力警报（联机对战隐藏真人对手意图）
-  const intentHtml = (!p.dead && p.intent && !netState.active) ? `<div class="intent-badge ${p.intent.cls}">${p.intent.icon} ${p.intent.text}</div>` : ''
-  const chargeHtml = (!p.dead && p.charging) ? `<div class="charge-warn">☄️ 蓄力中: ${p.charging.card} (${fmtNum(p.charging.damage)}伤)</div>` : ''
-
-  // 元素标记与暗置
-  const markTags = []
-  if (p.marks?.wet) markTags.push(`<span class="mark-tag wet">💧湿润 ${p.marks.wet}</span>`)
-  if (p.marks?.burn) markTags.push(`<span class="mark-tag burn">🔥灼热 ${p.marks.burn}</span>`)
-  if (p.marks?.vuln) markTags.push(`<span class="mark-tag vuln">💔易伤 ${p.marks.vuln}</span>`)
-  if (p.traps?.length) markTags.push(`<span class="mark-tag trap">🎴暗置×${p.traps.length}</span>`)
-  if (game.mechCount(p) >= 2) markTags.push(`<span class="mark-tag mech">⚙️超频+1墨</span>`)
-  for (const [k, n] of Object.entries(p.effects || {})) markTags.push(`<span class="mark-tag burn">🩸${k}${n}</span>`)
-  if (p.hidden) markTags.push(`<span class="mark-tag">👤隐身</span>`)
-  if (p.smoke != null) markTags.push(`<span class="mark-tag">💨烟雾</span>`)
-  if (p.cage) markTags.push(`<span class="mark-tag">⛓️囚笼${fmtNum(p.cage)}</span>`)
-  if (p.seal) markTags.push(`<span class="mark-tag vuln">🚫禁${p.seal}</span>`)
-  if (p.sleep) markTags.push(`<span class="mark-tag">💤沉睡</span>`)
+  const summary = p.dead ? '已离场' : (roleOf(p).archetype || '首领')
+  const intentHtml = (!p.dead && p.intent && !netState.active) ? `<div class="intent-badge ${p.intent.cls}">${p.intent.text}</div>` : ''
+  const states = statuses(game, p, i === mySeat())
+  const markTags = states.map(x => action('state:' + i + '-' + x.key,
+    x.name + (x.badge ? ' ' + x.badge : ''), '', 'condition ' + x.hue,
+    `data-tip="${heroName(i)} · ${x.name} ${x.badge}｜${x.detail}"`))
 
   el.classList.toggle('active', game.active === i && !p.dead)
   el.classList.toggle('fallen', p.dead && !delta)
-  el.style.setProperty('--hit-delay', flash && prefs.motion ? Math.round(cueFor(flash).duration / prefs.speed * cueFor(flash).impact) + 'ms' : '0ms')
+  el.style.setProperty('--prior', priorPct + '%')
   el.innerHTML =
-    intentHtml + chargeHtml +
+    intentHtml +
     `<div class="portrait ${delta < 0 ? 'ouch' : ''}"><div class="pedestal"></div>${figure(p.id, slotIdx % 2 === 1)}${equipmentRing(p)}</div>` +
     ring + hit +
     `<div class="stats">
       <div class="nameplate">
         <h2>${heroName(i)}</h2>
-        <span class="side ${p.team ? 'enemy' : ''}">${p.dead ? '阵亡' : sideName(i)}</span>
+        <span class="side ${p.team !== game.players[mySeat()].team ? 'enemy' : ''}">${p.dead ? '阵亡' : sideName(i)}</span>
         <span class="opcards">${icon('hand')}${p.hand.length}</span>
-        <div class="hp">${icon('heart')}<strong class="post">${fmtNum(p.hp)}</strong><strong class="prior">${fmtNum(p.hp - delta)}</strong><small>/${fmtNum(p.max)}</small>${totalShield > 0 ? `<span class="hp-shield-num" title="白色护盾">+${fmtNum(totalShield)}</span>` : ''}</div>
+        <div class="hp">${icon('heart')}<strong class="post">${fmtNum(shownHp)}</strong><strong class="prior">${fmtNum(shownHp - delta)}</strong><small>/${fmtNum(p.max)}</small>${totalShield > 0 ? `<span class="hp-shield-num" title="白色护盾">+${fmtNum(totalShield)}</span>` : ''}</div>
       </div>
       <div class="hp-track">
         ${delta < 0 ? `<div class="hp-ghost" style="width:${priorPct.toFixed(1)}%"></div>` : ''}
         <div class="hp-fill ${pct <= 28 ? 'low' : ''}" style="width:${pct.toFixed(1)}%"></div>
         ${totalShield > 0 ? `<div class="hp-shield-fill" style="left:${pct.toFixed(1)}%;width:${shieldPct.toFixed(1)}%"></div>` : ''}
       </div>
-      <div class="loadout">${bonus ? `<b>攻+${fmtNum(bonus)}</b>` : ''}<span>${summary}</span></div>
-      ${markTags.length ? `<div class="marks-row">${markTags.join('')}</div>` : ''}
+      ${markTags.length ? `<div class="marks-row">${markTags.join('')}</div>` : `<div class="loadout">${bonus ? `<b>攻+${fmtNum(bonus)}</b>` : ''}<span>${summary}</span></div>`}
     </div>` +
     action('profile:' + i, '', '', 'inspect', `aria-label="查看${heroName(i)}详情"`)
 }
@@ -466,22 +466,35 @@ function cardView(piece, group = 'hand') {
   const costCls = cost === 0 ? 'free' : (me.ap < cost ? 'unaffordable' : '')
 
   // 所见即所得伤害显示（支持一位小数）
-  let effHtml = c.desc.replace(/([0-9.]+)/g, '<b>$1</b>')
-  if (isAttack(c) && group === 'hand') {
-    const dyn = game.previewDamage(piece, null, me)
+  const caption = ({
+    CPU: '首攻 +2 伤', 机械臂: '双持武器', 迫击炮筒: '攻击穿防', 强力磁铁: '吸走装备',
+    电子屏障: '挡 3 × 3', 水屏障: '挡 3 × 3', 青霉素: '每回合 +1', 拦截导弹: '拦截反伤',
+    酸雨: '冲掉装备', 烟雾弹: '躲避攻击', 麻醉剂: '跳过回合', 细菌: '扣 1 × 3', 蝗灾: '扣 1 × 3', 彗星一现: '摸牌 +1墨'
+  })[c.name] || c.desc
+  let effHtml = caption.replace(/([0-9.]+)/g, '<b>$1</b>')
+  const live = group === 'hand' && game.phase === 'play' && isMyTurn() && !flash
+  const foe = live && !me.cage ? game.enemies.find(q => !q.hidden && q.smoke == null && game.attackPlan(piece, null, me, q).combos.length) : null
+  const combos = foe ? game.attackPlan(piece, null, me, foe).combos : []
+  const pair = live && !locked && !combos.length ? game.comboOptions(piece.uid)[0] : null
+  const mech = live && !locked && isMech(c) && game.mechCount(me) === 1 && (!me.gear[c.slot] || !isMech(cardDef(me.gear[c.slot]))) && !game.enemies.some(q => q.gear.magnet)
+  const hint = combos.length ? '连招 +' + combos.reduce((n, x) => n + x.bonus, 0) : mech ? '可超频' : pair ? pair.pieces.length + '连' : ''
+  if (isAttack(c) && c.kind !== 'box' && group === 'hand') {
+    const target = live && !me.cage && game.enemies.length === 1 ? game.enemies[0] : null
+    const dyn = game.previewDamage(piece, null, me, target, me.cage ? 'cage' : '')
     const boosted = dyn > c.value
     effHtml = (c.charge ? '蓄力 ' : '伤 ') + `<b class="${boosted ? 'boosted' : ''}">${fmtNum(dyn)}</b>` + (c.perk ? ' ★' : '')
   }
 
   const upg = piece.upgrade ? RedPenUpgrades.find(u => u.id === piece.upgrade) : null
-  const tagsHtml = (c.tags || []).slice(0, 2).map(t => `<span class="elem-dot">${t}</span>`).join('')
+  const tagsHtml = (c.tags || []).filter(tag => tag !== '兽' || c.family === '生物').slice(0, 2).map(t => `<span class="elem-dot" data-el="${t}">${t === '兽' ? '生物' : t}</span>`).join('')
 
-  return `<button class="card ${color}${current ? ' chosen' : ''}${locked ? ' locked' : ''}" aria-pressed="${current}" data-act="${group}:${piece.uid}" title="${c.name} (${cost}墨) · ${c.detail || c.desc}${locked ? ' · ' + locked : ''}">
-    <span class="cost-badge ${costCls}">${cost}</span>
+  return `<button class="card ${color}${current ? ' chosen' : ''}${locked ? ' locked' : ''}${hint ? ' linked' : ''}" aria-pressed="${current}" data-act="${group}:${piece.uid}" data-tip="${c.name} · ${cost} 墨力｜${c.detail || c.desc}。${combos.length ? '对' + roleOf(foe).name + '可触发' + hint + '。' : ''}${cardHint(c)}${locked ? ' ' + locked : ''}">
+    ${hint ? `<span class="linkTag">${hint}</span>` : ''}
+    <span class="cost-badge ${costCls}" data-tip="出牌消耗 · ${cost} 墨力｜${inkHelp}">${cost}</span>
     <span class="flag">${type}</span>
     ${upg ? `<span class="redpen-stamp">✒️${upg.tag}</span>` : ''}
     ${tagsHtml ? `<span class="elem-tags">${tagsHtml}</span>` : ''}
-    <span class="cardName ${c.name.length > 4 ? 'long' : ''}">${c.name}</span>
+    <span class="cardName ${c.name.length > 4 ? 'long' : c.name.length === 4 ? 'four' : ''}">${c.name}</span>
     <img src="${imageFor('art' + c.art)}" draggable="false" alt="">
     <span class="fine"></span>
     <span class="effect">${effHtml}</span>
@@ -494,34 +507,156 @@ function details(piece) {
   const cost = game.cardCost(piece, null, p)
   const upg = piece.upgrade ? RedPenUpgrades.find(u => u.id === piece.upgrade) : null
   const upgTxt = upg ? `【${upg.label}：${upg.desc}】` : ''
-  if (isAttack(c)) {
-    const dmg = game.previewDamage(piece, null, p)
-    return `${cost}墨力 · ${c.family} · 预计伤害 ${dmg}${c.charge ? '（1回合蓄力核爆）' : ''} ${upgTxt}`
+  if (isAttack(c) && c.kind !== 'box') {
+    const target = !p.cage && game.enemies.length === 1 ? game.enemies[0] : null
+    const plan = game.attackPlan(piece, null, p, target, p.cage ? 'cage' : '')
+    const plus = plan.combos.map(x => x.title + ' +' + x.bonus).join('　')
+    const extras = c.perk && c.perk !== 'swarm' ? ' · ' + c.desc.split(' · ').pop() : ''
+    return `${cost} 墨 · ${p.cage ? '击打囚笼' : c.charge ? '下回合命中' : '防御前'} ${fmtNum(plan.damage)} 伤${extras}${plus ? '（已含' + plus + '）' : ''}${upgTxt}`
   }
-  return `${cost}墨力 · ${c.detail || c.desc} ${upgTxt}`
+  if (c.kind === 'realm') {
+    const home = game.home(p)
+    return cost + ' 墨 · ' + (game.field.team === p.team && game.field.key === home.key ? '回中立场地，取消队伍加攻' : home.name + ' · 本方攻击 +1。' + home.lawDesc)
+  }
+  return `${cost} 墨 · ${c.detail || c.desc} ${upgTxt}`
+}
+
+function artStrip(names) {
+  return '<div class="artStrip">' + names.filter(name => Demo.cards[name]).slice(-3).map((name,i) =>
+    `<span style="--i:${i}"><img alt="" src="${imageFor('art' + Demo.cards[name].art)}"><b>${name}</b></span>`
+  ).join('<i>＋</i>') + '</div>'
+}
+
+function describeMove(ev) {
+  const combo = ev.combos?.[0]
+  const card = Demo.cards[ev.card]
+  let who = heroName(ev.source) + (ev.target === ev.source ? '' : ' → ' + heroName(ev.target))
+  const affected = ev.trap && ev.negated ? ev.source : ev.target
+  if (ev.before && ev.after && ev.before[affected] !== ev.after[affected]) {
+    who += '　' + (affected === ev.target ? '' : heroName(affected)) + '生命 ' + fmtNum(ev.before[affected]) + ' → ' + fmtNum(ev.after[affected])
+  }
+  let effect = 'plain', title = ev.tick || ev.card || skillTitles[ev.skill] || '行动'
+  let cards = ev.tickCards || (ev.card ? [ev.card] : [])
+  let line = ev.result
+  let note = (ev.reactions || []).filter(x => !x.includes('超频') && !x.includes(combo?.title)).join(' · ')
+  if (ev.trap) {
+    effect = 'trap'; title = '暗置触发 · ' + ev.trap; cards = [ev.card, ev.trap]
+    note = (ev.negated ? '' : trapHelp[ev.trap]) + (ev.overclock ? ' 机械超频 +1 墨。' : '') + (ev.reactions?.some(x => x.includes('血月')) ? ' 血月影城额外反伤 2，摸 1 张。' : '')
+  } else if (ev.overclock) {
+    effect = 'mech'; title = '机械超频'; cards = ev.overclock
+    line = '从下回合起，每回合多 1 墨力'
+    note = '保持两件机械装备 · ' + ev.result
+  } else if (ev.realm && !ev.tick) {
+    const realm = realmOf(ev.realm)
+    effect = 'realm'; title = realm.name
+    line = (ev.slot === 'neutral' ? '回到中立 · 队伍加攻解除' : heroName(ev.source) + '一方攻击 +1') + ' · ' + realm.law
+    note = realm.lawDesc + (note ? ' ' + note : '') + (ev.card ? '' : ' ' + ev.result)
+  } else if (combo && !ev.charging && !ev.negated) {
+    effect = combo.key; cards = combo.cards
+    title = combo.title + (effect === 'beast' ? ' ×' + combo.count : '')
+    line = ev.combos.map(x => '额外 +' + x.bonus).join(' · ') + '　' + ev.result
+    const bonus = ev.combos.reduce((sum, x) => sum + x.bonus, 0)
+    note = '防御前 ' + fmtNum(ev.damage - bonus) + ' + ' + bonus + ' = ' + fmtNum(ev.damage)
+      + (ev.reduced ? ' · 抵消 ' + ev.reduced : '')
+      + (effect === 'beast' ? ' · 下张生物 +' + combo.count * 2 : effect === 'blast' ? ' · 火爆标记已消耗' : ' · 穿盾，下回合少 1 墨')
+  } else if (ev.tick) {
+    effect = ev.realm ? 'realm' : 'tick'
+  } else if (ev.skill) {
+    effect = 'skill'; title = skillTitles[ev.skill] || title
+  } else if (card && !isAttack(card)) {
+    effect = 'item'
+    if (!note && card.detail && card.detail !== line) note = card.detail
+  }
+  if (ev.from && ev.from !== ev.card) note = ev.from + ' → ' + ev.card + '　' + note
+  return { title, cards, line, note, effect, who }
+}
+
+// Each entry has its own wall-clock lifetime. Neither the animation speed nor
+// a second play should shorten a message or delay the next legal action.
+function announce(side, name, art, verb) {
+  const mine = side === mySeat()
+  const enemy = game.players[side].team !== game.players[mySeat()].team
+  const item = document.createElement('div')
+  item.className = 'dispatch ' + (enemy ? 'foe' : mine ? 'self' : 'ally')
+  if (art != null) {
+    const thumb = new Image()
+    thumb.src = imageFor('art' + art)
+    thumb.alt = ''
+    item.append(thumb)
+  }
+  const body = document.createElement('div')
+  const by = document.createElement('small')
+  const label = document.createElement('strong')
+  const result = document.createElement('span')
+  by.textContent = (mine ? '你' : enemy ? '对手' : '队友') + ' · ' + heroName(side) + ' ' + verb
+  label.textContent = name
+  body.append(by, label, result)
+  item.append(body)
+  $('feed').prepend(item)
+  setTimeout(() => item.classList.add('fading'), 2690)
+  setTimeout(() => item.remove(), 3000)
+  return result
+}
+
+function announceMove(ev) {
+  const card = Demo.cards[ev.card]
+  const proxy = ev.from && ev.from !== ev.card
+  const verb = ev.tick ? '结算' : ev.landed ? '命中' : ev.charging ? '蓄力'
+    : ev.skill === 'craft' ? '制造' : ev.skill ? '发动' : proxy ? '使用' + ev.from
+      : card?.slot ? '装备' : card ? '打出' : '触发'
+  // A face-down card stays unnamed until the counter actually triggers.
+  const name = ev.tick || ev.card || skillTitles[ev.skill] || lastMove.title
+  const detail = announce(ev.source, name, card?.art, verb)
+  return () => {
+    if (ev.trap) {
+      announce(ev.target, ev.trap, Demo.cards[ev.trap]?.art, '触发暗置')
+      return
+    }
+    const delta = round1(ev.after?.[ev.target] - ev.before?.[ev.target])
+    if (ev.charging) detail.textContent = '已锁定'
+    else if (ev.negated) detail.textContent = '未命中'
+    else if (ev.overclock) detail.textContent = '超频 +1 墨'
+    else if (ev.realm && !ev.tick) detail.textContent = ev.slot === 'neutral' ? '中立' : '全队攻 +1'
+    else if (ev.combos?.length) detail.textContent = '连招 +' + ev.combos.reduce((n,c) => n + c.bonus, 0)
+    else if (delta) detail.textContent = (delta > 0 ? '+' : '') + fmtNum(delta) + ' 血'
+    else if (ev.blocked) detail.textContent = '已格挡'
+    else if (ev.drawn) detail.textContent = '+' + ev.drawn + ' 张'
+    else if (card?.slot === 'weapon') detail.textContent = '攻击 +' + card.value
+  }
+}
+
+function pairBonus(o) {
+  if (o.key === 'beast') {
+    const n = game.current.beastsPlayed
+    return o.pieces.map((x,i) => (i+n ? '+' + (i+n)*comboRules.beast.bonus : '起手')).join(' → ')
+  }
+  return o.key === 'blast' ? '火爆 +3' : '感电 +3、穿盾'
 }
 
 function renderCenter() {
   const p = game.players[mySeat()]
   const item = p.hand.find(c => c.uid === selected)
   let html = ''
-  if (flash) {
-    const copied = flash.from && flash.from !== flash.card ? flash.from + ' → ' : ''
-    const target = flash.target === flash.source ? '' : ' → ' + heroName(flash.target)
-    const reactLine = flash.reactions?.length ? `<div style="color:#ffd86b;font-weight:700;margin-top:2px">${flash.reactions.join(' · ')}</div>` : ''
-    html = `<div class="played"><small>${heroName(flash.source)}${target}</small><h3>${copied}${flash.card || skillTitles[flash.skill] || '行动'}</h3><p>${flash.result}</p>${reactLine}</div>`
-  } else if (item) {
+  $('table').classList.toggle('playing', !!flash)
+  $('legend').replaceChildren()
+  if (flash) { $('middle').replaceChildren(); return }
+  if (item) {
     const c = cardDef(item), reason = game.reason(item)
     const label = game.isProxy(c) ? '选牌' : c.type === '攻击' ? (c.charge ? '蓄力锁定' : '出击') : c.slot ? '装备' : '使用'
-    const canTrap = game.canTrap(item) && p.ap >= Math.min(1, game.cardCost(item, null, p))
+    const canTrap = game.canTrap(item) && p.ap >= game.trapCost(item, p)
+    const pair = game.comboOptions(item.uid)[0]
     const canBurn = !p.burnedThisTurn
     html = `<div class="preview">
       <h3>${c.name}</h3>
       <p>${details(item)}</p>
+      ${pair ? `<p class="pairText">${pair.pieces.map(x => x.name).join(' ＋ ')} · 共 ${pair.cost} 墨<br>${pairBonus(pair)}</p>` : ''}
+      ${!pair && !p.cage && isAttack(c) && cardHint(c) ? `<p class="pairText">${cardHint(c)}</p>` : ''}
+      ${c.trap ? `<p class="pairText">暗置后 · ${trapHelp[c.name]}</p>` : ''}
       <div class="preview-actions">
         ${action('play', reason || label, '', 'brush', reason ? 'disabled' : '')}
-        ${c.trap ? action('trap', `🎴 暗置盖牌`, '', 'pill btn-trap', canTrap ? '' : 'disabled') : ''}
-        ${action('burn', p.burnedThisTurn ? '已燃纸' : '🔥 燃纸(+1墨+1盾)', '', 'pill btn-burn', canBurn ? '' : 'disabled')}
+        ${pair ? action('combo', '一起打', 'attack', 'pill linkPlay') : ''}
+        ${c.trap ? action('trap', `暗置 ${game.trapCost(item, p)} 墨`, '', 'pill btn-trap', canTrap ? '' : 'disabled') : ''}
+        ${action('burn', p.burnedThisTurn ? '已燃纸' : '燃纸 +1墨', '', 'pill btn-burn', canBurn ? 'data-tip="燃纸｜消耗这张手牌，获得 1 墨力和 1 护盾。每回合一次。"' : 'disabled')}
         ${action('cancel', '取消', '', 'cancel')}
       </div>
     </div>`
@@ -529,6 +664,8 @@ function renderCenter() {
     const over = game.phase === 'over'
     const status = over ? outcome() : !isMyTurn() ? heroName(game.active) + (netState.active ? ' 思考中' : '行动') : '你的回合'
     html = `<div class="turnBox"><span>第 ${game.round} 轮 · ${game.realmInfo().law}${netState.active ? ' · 🌐联机' : ''}</span><h3 class="turn ornament">${status}</h3></div>`
+    if (isMyTurn() && game.lesson && !p.started && p.turn === 1) html += `<p class="coach">${lessons[game.lesson].hint}</p>`
+    else if (game.volley && game.phase === 'play') html = '<div class="turnBox">连招结算中…</div>'
     if (isMyTurn() && game.skill && game.skillOptions().length) {
       html += game.skill === 'boost'
         ? `<div class="boost">${game.skillOptions().map((o, i) => action('skillUse:' + i, o.name, '', 'pill on')).join('')}</div>`
@@ -536,19 +673,38 @@ function renderCenter() {
     }
   }
   $('middle').innerHTML = html
+  $('lessons').innerHTML = game.lesson ? action('practice', '练习 · ' + lessons[game.lesson].name + '  ▾', 'skill') + action('lesson:' + game.lesson, '重试', 'back') : ''
 }
 
 function outcome() { return game.winner == null ? '平局' : game.winner === game.players[mySeat()].team ? '胜利' : '惜败' }
 function motionOn() { return prefs.motion && !matchMedia('(prefers-reduced-motion: reduce)').matches }
 function cueFor(ev) {
-  return ev.card ? (cues[Demo.cards[ev.card].art] || { duration: 1200, impact: .45, hold: 300, sound: 'shift' }) : { duration: 1000, impact: .35, hold: 300, sound: 'shift' }
+  const c = Demo.cards[ev.card]
+  const cue = cues[c?.art] || { duration: 1000, impact: .35, hold: 300, sound: 'shift' }
+  if (ev.trap || ev.overclock || c?.kind === 'realm') return { ...cue, duration: 3000, impact: .4 }
+  if (ev.charging) return { ...cue, duration: 2230, impact: .46, sound: 'shift' }
+  if (!c) return { ...cue, duration: 1640, impact: .46 }
+  if (c.family === '生物') return { ...cue, duration: 1960, impact: .61 }
+  if (['铁锤','斧头','菜刀'].includes(c.name)) return { ...cue, duration: c.name === '铁锤' ? 1660 : 1330, impact: .55 }
+  if (ev.combos?.length && !['meteor','bolt'].includes(cue.name)) return { ...cue, duration: 2420, impact: .43 }
+  if (c.tags.includes('火') && isAttack(c)) return { ...cue, duration: 1750, impact: .56 }
+  if (c && !isAttack(c)) return { ...cue, duration: Math.max(cue.duration, 2680), hold: 890 }
+  return cue
+}
+
+// Finish automatically on the last frame. Reading the feed never holds a turn.
+function durationFor(ev) {
+  const duration = cueFor(ev).duration
+  return (motionOn() ? duration : Math.min(900, duration)) / prefs.speed
 }
 
 function paint() {
+  $('hint').hidden = true
+  if (lastGame !== game) { lastMove = null; lastGame = game }
   document.body.classList.toggle('still', !prefs.motion)
   $('table').classList.toggle('squad', game.players.length > 2)
   for (const node of document.querySelectorAll('.pending-hit')) node.classList.remove('pending-hit')
-  const shifting = flash?.card && Demo.cards[flash.card].kind === 'realm' && motionOn()
+  const shifting = flash?.card && flash.previousField && Demo.cards[flash.card].kind === 'realm' && motionOn()
   paintRealm(shifting ? flash.previousField : game.field)
 
   for (let i = 0; i < 4; i++) {
@@ -571,21 +727,23 @@ function paint() {
 
   const over = game.phase === 'over', waiting = !isMyTurn()
   const orbs = Array.from({ length: Math.max(p.maxAp, p.ap) }, (_, idx) => `<i class="ap-orb ${idx < p.ap ? 'full' : ''}"></i>`).join('')
-  const comboTxt = p.seal === '攻击' ? '攻击已封印' : (p.attacks > 0 ? `连击 <b>×${game.comboMult(p)}</b> (${p.attacks}段)` : '无限连攻 · 连击加倍')
+  const comboTxt = p.seal === '攻击' ? '攻击已封印' : p.beastsPlayed && isMyTurn() ? '下张生物 +' + 2 * p.beastsPlayed : '连招手册'
   $('commands').innerHTML =
     skillControl(p) +
-    `<div class="ap-bar" title="每回合回复墨力，燃烧手牌可+1墨力；只要墨力足够可无限连攻"><span>墨力</span><div class="ap-orbs">${orbs}</div><span>${p.ap}/${p.maxAp}</span></div>` +
-    `<div class="attacks">${icon('attack')}<span>${comboTxt}</span></div>` +
+    action('ink', `<span>墨力</span><div class="ap-orbs">${orbs}</div><span>${p.ap}/${p.maxAp}</span>`, '', 'ap-bar', `data-tip="墨力 · 出牌的能量｜${inkHelp}"`) +
+    action('help', comboTxt, 'book', 'attacks') +
     action(over ? (game.mode === 'expedition' ? 'expContinue' : netState.active ? 'pvp' : 'setup') : 'end',
       over ? (game.mode === 'expedition' ? '结算远征' : '再来一局') : waiting ? (netState.active ? '等待对手' : '电脑思考') : game.excess ? '回合末弃牌' : '结束回合' + icon('next'),
       '', 'brush end', !over && (waiting || game.phase !== 'play' || flash) ? 'disabled' : '') +
-    action(game.mode === 'expedition' ? 'expedition' : netState.active ? 'pvp' : 'setup', game.mode === 'expedition' ? '远征地图' : netState.active ? '联机房间' : '重新开局', 'back', 'restart')
+    (game.mode === 'expedition' ? action('expedition', '远征地图', 'back', 'restart') : '')
 
-  if (!netState.active) save(storageKey, game)
+  $('hand').inert = !!flash
+  if (!netState.active && !game.lesson) save(storageKey, game)
 }
 
 function panel(title, content, wide = false, forced = false) {
   clearTimeout(timer)
+  $('hint').hidden = true
   modal.className = (wide ? 'wide ' : '') + mode
   modal.innerHTML = `<div class="modalHeader"><h2>${title}</h2>${forced ? '' : action('close', '', 'close', 'x', 'aria-label="关闭"')}</div><div class="body">${content}</div>`
   if (!modal.open) modal.showModal()
@@ -805,17 +963,36 @@ function skillPanel() {
 }
 
 function setupPanel() {
-  panel('⚔️ 自由对战设置（V2.0 深度规则）',
+  panel('自由对战',
     `<div class="row">${[2, 4].map(n => action('count:' + n, n === 4 ? '四人组队 · 2 对 2' : '双人单挑 · 1 对 1', '', 'pill' + (setup.count === n ? ' on' : ''))).join('')}</div>
-     <p>全套 V2.0 电子化规则：墨力 AP、燃纸、暗置盖牌、蓄力核爆、元素反应、10大空间法则与战术 AI！</p>
+     <p>选一名角色，打倒所有对手获胜。先手有 2 墨，其他人有 3 墨。点击或拖动手牌出招。</p>
      <label>开局空间　<select id="initialMap">${Realms.map(r => `<option value="${r.key}" ${r.key === setup.scene ? 'selected' : ''}>${r.name} · ${r.law}</option>`).join('')}</select></label>
-     <div class="row between"><small>随时可在顶部切换到「🗺️ 纸上远征」</small>${action('start', '抽取角色开战', '', 'brush')}</div>`)
+     <div class="row between"><small>顶部「对战模式」可切换玩法</small>${action('start', '抽取角色开战', '', 'brush')}</div>`)
 }
 
 function show(name, arg) {
-  if (flash) { clearTimeout(contactTimer); battleEffects.stop(); battleAudio.stopCue(); flash = null; paint(); refreshAudio() }
+  if (flash) { stopPlayback(); battleAudio.stopCue(); flash = null; paint(); refreshAudio() }
   mode = name
   switch (name) {
+    case 'welcome': openWelcomePanel(); break
+    case 'practice': {
+      if (netState.active) { panel('练习场', '<p>请先退出联机房间，再进入单人练习。</p>' + action('pvp', '返回房间', '', 'pill')); break }
+      const rows = Object.entries(lessons).map(([k, l]) => {
+        const c = Demo.cards[l.cards.split(' ')[0]]
+        return action('lesson:' + k, `<img src="${imageFor('art' + c.art)}" alt=""><span><b>${l.name}</b><small>${l.hint}</small></span>`, '', 'entry')
+      })
+      panel('连招练习场', `<p>每次从固定手牌和 5 墨开始，陪练有 40 血。练习不会覆盖正式对局。</p><div class="catalog">${rows.join('')}</div>${game.lesson && read(storageKey) ? action('resume', '回到正式对局', 'back', 'pill') : ''}`, true)
+      break
+    }
+    case 'ink': panel('墨力 · 出牌的能量', `<p>${inkHelp}</p><p>先手开局 2 墨，正常每回合 3 墨，第 4 轮起 4 墨。机械超频额外 +1。练习场开局 5 墨。</p>`); break
+    case 'state': {
+      const [id, key] = arg.split('-')
+      const p = game.players[+id]
+      const x = statuses(game, p, mySeat() === +id).find(o => o.key === key)
+      if (!x) return closePanel()
+      panel(heroName(+id) + ' · ' + x.name, `<div class="gearDetail">${x.art ? `<img alt="" src="${imageFor('art' + Demo.cards[x.art].art)}">` : ''}<div><h3>${x.name} ${x.badge}</h3><p>${x.detail}</p></div></div>`)
+      break
+    }
     case 'expedition': openExpeditionPanel(); break
     case 'map': {
       const list = Realms.map(r => `<div class="entry ${r.key === game.field.key ? 'trial' : ''}">
@@ -827,8 +1004,8 @@ function show(name, arg) {
       const types = ['全部', ...Object.keys(categories)]
       const list = Object.values(Demo.cards).filter(c => filter === '全部' || filter === c.type)
       const body = `<div class="row tabs">${types.map(t => action('filter:' + t, t, '', filter === t ? 'pill on' : 'pill')).join('')}</div>
-        <div class="catalog">${list.map(c => `<div class="entry"><img src="${imageFor('art' + c.art)}" alt=""><span><b>${c.name} (${c.cost}墨)</b><small>${c.type} · ${(c.tags || []).join('/')} · ${c.detail || c.desc}</small></span></div>`).join('')}</div>`
-      panel('V2.0 电子化手稿图鉴（93张，含复活神卡·拦截导弹）', body, true)
+        <div class="catalog">${list.map(c => `<div class="entry"><img src="${imageFor('art' + c.art)}" alt=""><span><b>${c.name} (${c.cost}墨)</b><small>${c.type} · ${(c.tags || []).join('/')} · ${c.detail || c.desc} ${cardHint(c)}</small></span></div>`).join('')}</div>`
+      panel('战斗图鉴 · ' + list.length + ' 种', body, true)
       break
     }
     case 'viewDeck': {
@@ -847,19 +1024,22 @@ function show(name, arg) {
         last = log.round
         return `${title}<div class="event"><b>${heroName(log.side)}</b> ${log.text}</div>`
       }).join('')
-      panel('对战记录', lines)
+      const latest = lastMove ? '<section class="latestMove"><h3>上一招 · ' + lastMove.title + '</h3>' +
+        artStrip(lastMove.cards) + '<b>' + lastMove.who + '</b><p>' + lastMove.line + '</p><p>' + lastMove.note + '</p></section>' : ''
+      panel('对战记录', lines + latest)
       modal.querySelector('.body').scrollTop = modal.querySelector('.body').scrollHeight
       break
     }
     case 'help': {
-      const v2Rules = [
-        ['1. 墨力（AP）与燃纸', '每回合回复 3 点墨力（第 4 轮起 4 点），不同牌消耗 0~3 点墨力。每回合可点击「🔥 燃纸」将任意 1 张手牌转化为 +1 墨力 & +1 临时护盾，彻底告别卡手！'],
-        ['2. 元素反应与流派连击', '💧水 + ⚡电 =【感电】（无视护盾 +3 伤，且目标下回合墨力 -1）；🔥火 + 💥爆 =【殉爆】（额外溅射敌方全体 2 伤）；冷兵器打💔易伤 =【重创】×1.5倍；装备 ≥2 件机械道具激活【⚙️超频：每回合+1墨力】。'],
-        ['3. 蓄力核爆与暗置盖牌', '6 伤以上的核弹（行星撞地球、洲际导弹等）需 1 回合蓄力预警，下回合砸落。可提前点「🎴 暗置盖牌」将拦截导弹/烟雾弹/水屏障/老鼠夹/麻醉剂盖在场上，敌方出招瞬间自动反制！'],
-        ['4. 十大空间法则', '每个空间都有独特规则（点击顶部空间名称查看）。用「飞船/空间转换」抢夺场地能彻底逆转战局！'],
-        ['5. 🗺️ 纸上远征（肉鸽模式）', '点击顶部「纸上远征」：挑选英雄携带 10 张专属牌组 + 遗物，连闯 5 关，战后三选一构筑牌库，在笔墨营地用「红笔批注」永久改造卡牌，最终挑战二阶段狂暴首领！']
+      const entries = [
+        ['先看右上角', '出牌要花墨力，点手牌或拖给目标。每回合摸 3 张，结束时多于 8 张要弃掉。击倒所有对手就赢。'],
+        ['能一起打的牌会亮起', '选牌后点「一起打」，或逐张打出。每一击单独计算防御和暗置，目标倒下就停止。'],
+        ...Object.values(comboRules).map(r => [r.title, r.hint]),
+        ['防具和护盾', '防具先挡，护盾再挡，剩下才扣血。也可以点出击，单独拆掉敌人的装备。'],
+        ['暗置和蓄力', '暗置最多两张，挨打时自动翻开一张。蓄力攻击下回合落地，可用梦游、麻醉剂或拦截导弹打断。'],
+        ['看不懂时', '点人物身边的图标或血条下的状态，点顶部场地看法则。左侧显示出牌播报。点顶部「战报」可回看上一招和详细结算。']
       ]
-      panel('纸上风云 V2.0 · 电子觉醒规则', v2Rules.map(([h, t]) => `<h3>${h}</h3><p>${t}</p>`).join(''))
+      panel('玩法与连招', action('practice', '去练一招', 'skill', 'pill on') + entries.map(([h, t]) => `<h3>${h}</h3><p>${t}</p>`).join(''))
       break
     }
     case 'pile': {
@@ -882,7 +1062,8 @@ function show(name, arg) {
         `<p>生命 ${p.hp}/${p.max}　攻击 +${game.bonus(p)}　手牌 ${p.hand.length}　墨力 ${p.ap}/${p.maxAp}</p>
          <h3>固有能力</h3><p>${r.skill || r.desc || ''}</p>
          <h3>场上装备</h3><p>${gear.map(gearText).join('、') || '暂无装备'}</p>
-         <h3>暗置盖牌</h3><p>${p.side === 0 ? (p.traps.map(t => t.name).join('、') || '无') : `暗置了 ${p.traps.length} 张牌`}</p>`)
+         <h3>当前状态</h3><div class="row">${statuses(game, p, +arg === mySeat()).map(x => action('state:' + arg + '-' + x.key, x.name + ' ' + x.badge, '', 'pill')).join('') || '无'}</div>
+         <h3>暗置盖牌</h3><p>${p.side === mySeat() ? (p.traps.map(t => t.name).join('、') || '无') : `暗置了 ${p.traps.length} 张牌`}</p>`)
       break
     }
     case 'setup':
@@ -895,9 +1076,13 @@ function show(name, arg) {
       break
     case 'over': {
       if (game.mode === 'expedition' && expedition) {
-        expedition.onBattleEnd(game)
+        if (expedition.status === 'battle') expedition.onBattleEnd(game)
         openExpeditionPanel()
         return
+      }
+      if (game.lesson) {
+        panel(outcome(), action('lesson:' + game.lesson, '再练一次', '', 'brush') + action('practice', '换一招', '', 'pill'))
+        break
       }
       panel(outcome(), `<p>第 ${game.round} 轮 · ${game.alive.map(p => `${roleOf(p).name} 剩 ${fmtNum(p.hp)} 血`).join('，') || '双方全灭'}</p>
         <div class="row center">${action('history', '查看战报', 'log', 'pill')}${action(netState.active ? 'pvpRematch' : 'setup', '再来一局', '', 'brush')}</div>`)
@@ -960,55 +1145,212 @@ function position(i) {
   }
 }
 
-function advance(result, fromRemote = false) {
-  selected = null
-  flash = result || null
-  clearTimeout(contactTimer)
+// One clock for the actors, canvas effects and health bars.
+function stopPlayback() {
+  if (playback) {
+    cancelAnimationFrame(playback.frame)
+    playback.animations.forEach(a => a.cancel())
+    playback.oldScene?.remove()
+    playback = null
+  }
+  $('table').classList.remove('landed')
+  stopReaction()
   battleEffects.stop()
-  paint()
-  if (!fromRemote) syncToPeer(result || null)
-  if (!result) refreshAudio()
-  if (result) {
-    const card = result.card ? Demo.cards[result.card] : null
-    const cue = cueFor(result)
-    const inMotion = motionOn()
-    const contact = () => {
-      if (card?.kind === 'realm') paintRealm(game.field, inMotion)
+}
+
+function animateShot(el, keys, duration, delay = 0) {
+  const a = el.animate(keys, { duration, delay, fill: 'both', easing: 'linear' })
+  a.pause()
+  playback.animations.push(a)
+}
+
+function camera(ev, cue, point, origin, card) {
+  const at = cue.duration * cue.impact
+  const power = ev.combos?.length || ev.damage >= 5 || ev.realm || ev.overclock || ev.trap
+  const peak = power ? 1.135 : 1.054
+  const side = Math.sign(point.x - origin.x)
+  const attack = card && isAttack(card) && !ev.charging && !ev.negated
+  const zoom = Math.min(cue.duration, at + 980)
+  for (const el of [$('land'), $('weather')]) {
+    const pan = point.x < .5 ? 1 : -1
+    animateShot(el, [
+      { scale: '1', translate: '0' },
+      { scale: String(peak), translate: (power ? 2.8 : 1.3) * pan + '% 1%', offset: at / zoom, easing: 'ease-out' },
+      { scale: '1', translate: '0' }
+    ], zoom)
+  }
+  const actor = $('p' + displaySlot(ev.source)).querySelector('.portrait')
+  const lunge = attack && side ? side * (power ? 11 : 7) : 0
+  if (!ev.tick) animateShot(actor, [
+    { transform: 'perspective(850px) translate3d(0,0,0) rotateY(0deg)', easing: 'ease-out' },
+    { transform: 'perspective(850px) translate3d(' + -lunge*.36 + '%,1%,30px) rotateY(' + -lunge*1.4 + 'deg)', offset: at*.64/(at+500), easing:'ease-in' },
+    { transform: 'perspective(850px) translate3d(' + lunge + '%,-1%,' + (power ? 87 : 58) + 'px) rotateY(' + lunge + 'deg)', offset: at/(at+500), easing: 'cubic-bezier(.23,.84,.28,1)' },
+    { transform: 'perspective(850px) translate3d(0,0,0) rotateY(0deg)' }
+  ], at + 500)
+  let hurt = false
+  game.players.forEach((p,i) => {
+    const delta = ev.after?.[i] - ev.before?.[i]
+    if (!delta) return
+    const seat = $('p' + displaySlot(i))
+    seat.classList.add('pending-hit')
+    const hit = seat.querySelector('.hit')
+    if (!hit) return
+    const distance = (displaySlot(i) % 2 ? 1 : -1) * Math.min(19, 7 + Math.abs(delta))
+    if (delta < 0) {
+      hurt = true
+      animateShot(seat.querySelector('.figure'), [
+        { translate:'0', rotate:'0deg', easing:'ease-out' },
+        { translate:distance + '% -5%', rotate:distance*.65 + 'deg', offset:.17 },
+        { translate:distance + '% -5%', rotate:distance*.65 + 'deg', offset:.24, easing:'ease-in-out' },
+        { translate:-distance*.13 + '% 1%', rotate:'-1deg', offset:.72 },
+        { translate:'0', rotate:'0deg' }
+      ], 590, at)
+    }
+    animateShot(hit, [
+      { opacity:0, transform:'translateY(25%) scale(1.9)' },
+      { opacity:1, transform:'translateY(0) scale(.93)', offset:.1 },
+      { opacity:1, transform:'translateY(-9%) scale(1.09)', offset:.18 },
+      { opacity:1, transform:'translateY(-36%) scale(1)', offset:.66 },
+      { opacity:0, transform:'translateY(-88%) scale(.87)' }
+    ], Math.min(1230, playback.total - at), at)
+  })
+  if (hurt && !ev.tick) {
+    const k = power ? 1 : .45
+    animateShot(document.querySelector('.arena'), [[0,0],[8,-4],[-6,3],[3,-2],[-2,1],[0,0]].map(([x,y]) => ({ translate:x*k+'px '+y*k+'px' })), 325, at)
+  }
+  if (power || ev.charging || ev.skill) {
+    const legend = $('legend')
+    legend.textContent = ev.trap ? '暗置触发' : lastMove.title
+    legend.dataset.kind = lastMove.effect
+    animateShot(legend, [
+      { opacity:0, transform:'translateY(-15%) scale(1.65) rotate(-6deg)' },
+      { opacity:1, transform:'scale(.95) rotate(-3deg)', offset:.1 },
+      { opacity:1, transform:'scale(1) rotate(-3deg)', offset:.17 },
+      { opacity:1, transform:'scale(1.04) rotate(-3deg)', offset:.76 },
+      { opacity:0, transform:'translateY(-22%) scale(1.06) rotate(-3deg)' }
+    ], Math.min(1750, playback.total-at), at)
+  }
+}
+
+// Rules resolve before playback. Keep existing badges and equipment on stage
+// until the contact frame.
+function statusSnapshot() {
+  return game.players.map((p,i) => {
+    const seat = $('p' + displaySlot(i))
+    return {
+      marks: seat.querySelector('.marks-row,.loadout')?.cloneNode(true),
+      gear: seat.querySelector('.equipmentRing')?.cloneNode(true),
+      shield: seat.querySelector('.hp-shield-num')?.cloneNode(true),
+      bar: seat.querySelector('.hp-track')?.cloneNode(true)
+    }
+  })
+}
+
+function stageStatuses(previous) {
+  const swaps = []
+  previous?.forEach((before,i) => {
+    const seat = $('p' + displaySlot(i))
+    const swap = (parent, selector, cached) => {
+      const after = parent.querySelector(selector)
+      const prior = cached?.cloneNode(true) || document.createComment('pending')
+      if (after) after.replaceWith(prior)
+      else parent.append(prior)
+      swaps.push(() => after ? prior.replaceWith(after) : prior.remove())
+    }
+    swap(seat.querySelector('.stats'), '.marks-row,.loadout', before.marks)
+    swap(seat.querySelector('.portrait'), '.equipmentRing', before.gear)
+    swap(seat.querySelector('.hp'), '.hp-shield-num', before.shield)
+    if (before.bar) {
+      before.bar.classList.add('showing-prior')
+      before.bar.querySelector('.hp-ghost')?.remove()
+      swap(seat.querySelector('.stats'), '.hp-track', before.bar)
+    }
+  })
+  return () => swaps.forEach(restore => restore())
+}
+
+function startPlayback(ev, previous) {
+  const cue = cueFor(ev), card = Demo.cards[ev.card]
+  const moving = motionOn(), speed = prefs.speed
+  const point = position(ev.target), origin = position(ev.source)
+  const state = playback = {
+    animations: [], total: durationFor(ev) * speed, elapsed: 0, epoch: performance.now(), frame: 0
+  }
+  const reveal = stageStatuses(moving ? previous : null)
+  const updateNotice = announceMove(ev)
+  if (moving) camera(ev, cue, point, origin, card)
+  const wide = ['acid','sacrifice','medics'].includes(card?.kind)
+  const targets = moving && wide ? game.players.flatMap((p,i) => {
+    if (p.dead && ev.before?.[i] <= 0) return []
+    if (card.kind === 'acid' && (p.team === game.players[ev.source].team || p.hidden || p.smoke != null)) return []
+    if (card.kind !== 'acid' && ev.after?.[i] === ev.before?.[i]) return []
+    return [position(i)]
+  }) : null
+  const draw = moving && battleEffects.play({ ...ev, point, origin, targets }, card, cue)
+  const reaction = moving && playReaction($('reaction'), lastMove.effect, ev, point, cue.impact)
+  let landed = false
+  function frame(now) {
+    if (playback !== state) return
+    const elapsed = state.elapsed = Math.max(0, now - state.epoch) * speed
+    const progress = Math.min(1, elapsed / cue.duration)
+    if (!landed && (!moving || progress >= cue.impact)) {
+      landed = true
+      reveal()
+      updateNotice()
+      if (card?.kind === 'realm') paintRealm(game.field, moving)
+      $('table').classList.add('landed')
       document.querySelectorAll('.pending-hit').forEach(el => el.classList.remove('pending-hit'))
       refreshAudio()
     }
-    if (inMotion) {
-      game.players.forEach((p, i) => { if (result.before && p.hp !== result.before[i]) $('p' + displaySlot(i)).classList.add('pending-hit') })
-      $('middle').classList.add('pending-hit')
-      contactTimer = setTimeout(contact, (cue.duration / prefs.speed) * cue.impact)
-    } else contact()
-    battleAudio.paper('place')
-    battleAudio.cue(cue, result.barrier, displaySlot(result.target) % 2)
-    if (inMotion && card) battleEffects.play({ ...result, point: position(result.target), origin: position(result.source) }, card.art, prefs.speed)
+    if (moving) {
+      state.animations.forEach(a => { a.currentTime = elapsed })
+      reaction?.(progress)
+      draw(progress)
+    }
+    if (moving && elapsed < state.total) state.frame = requestAnimationFrame(frame)
   }
+  state.duration = state.total / speed
+  frame(state.epoch)
+  battleAudio.paper('place')
+  if (!ev.tick) battleAudio.cue({ ...cue, duration: cue.duration / speed }, ev.barrier, displaySlot(ev.target) % 2)
+}
+
+function advance(result, fromRemote = false) {
+  const previous = result && !result.tick && !result.landed && lastGame === game && motionOn()
+    ? statusSnapshot() : null
+  if (lastGame !== game && !(fromRemote && netState.active && lastGame?.mode === 'pvp' && game.mode === 'pvp')) {
+    $('feed').replaceChildren()
+  }
+  selected = null
+  stopPlayback()
+  flash = result || null
+  if (lastGame !== game) { lastMove = null; lastGame = game }
+  if (flash) lastMove = describeMove(flash)
+  paint()
+  if (!fromRemote) syncToPeer(result || null)
+  if (result) startPlayback(result, previous)
+  else refreshAudio()
   schedule()
 }
 
 function schedule() {
   clearTimeout(timer)
   if (modal.open) return
+  const authority = !netState.active || netState.role === 'host'
   if (flash) {
-    const cue = cueFor(flash)
-    timer = setTimeout(() => {
-      if (game.pendingChargeEvent && (!netState.active || netState.role === 'host')) {
-        const ev = game.pendingChargeEvent
-        game.pendingChargeEvent = null
-        advance(ev)
-      } else advance(null, true)
-    }, (prefs.motion ? cue.duration + 100 : 400) / prefs.speed)
-  } else if (game.pendingChargeEvent && (!netState.active || netState.role === 'host')) {
+    timer = setTimeout(() => advance(null, true), playback.duration)
+  } else if (authority && game.pulses?.length) {
+    advance(game.pulses.shift())
+  } else if (authority && game.pendingChargeEvent) {
     const ev = game.pendingChargeEvent
     game.pendingChargeEvent = null
     advance(ev)
+  } else if (authority && game.phase === 'play' && game.volley) {
+    advance(game.nextCombo())
   } else if (game.phase === 'over') show('over')
   else if (netState.active) {
     if (isMyDecision() && game.phase !== 'play') decision()
-  } else if (game.actor !== 0) timer = setTimeout(() => advance(game.aiStep()), 340 / prefs.speed)
+  } else if (game.actor !== 0) timer = setTimeout(() => advance(game.aiStep()), 480 / prefs.speed)
   else if (game.phase !== 'play') decision()
 }
 
@@ -1024,8 +1366,37 @@ function act(key) {
 
   switch (a) {
     case 'close': closePanel(); break
+    case 'resume': game = DuelV2.restore(read(storageKey)); commit(); break
+    case 'lesson':
+      if (!netState.active && lessons[b]) {
+        game = practice(b); battleAudio.stopCue(); commit()
+      }
+      break
+    case 'combo': {
+      if (flash || !isMyTurn()) break
+      const options = game.comboOptions(selected)
+      if (!options.length) break
+      mode = 'combo'
+      const targets = game.enemies.filter(q => !q.hidden && q.smoke == null)
+      const rows = options.map((o, i) => {
+        const rule = comboRules[o.key]
+        const targetsHtml = targets.map(q => action('volley:' + i + '-' + q.side, '攻击' + roleOf(q).name, '', 'pill on')).join('')
+        return `<section class="chainRow">${artStrip(o.pieces.map(x => x.name))}<div><h3>${rule.title} · ${o.cost} 墨力</h3><b>${pairBonus(o)}</b><p>${rule.hint}</p><div class="row">${targetsHtml}</div></div></section>`
+      })
+      panel('一起打 · 选择组合与目标', rows.join('') + '<p>依次出牌，每一击都能被防御。目标倒下后，未打出的牌会留在手中。</p>', true)
+      break
+    }
+    case 'volley': {
+      const [index, side] = b.split('-').map(Number)
+      const option = game.comboOptions(selected)[index]
+      if (!option || !isMyTurn() || flash) break
+      const ids = option.pieces.map(x => x.uid)
+      if (sendGuestAction({ kind: 'combo', ids, side })) { modal.close(); mode = ''; selected = null; paint() }
+      else commit(game.startCombo(ids, side))
+      break
+    }
     case 'speed':
-      prefs.speed = prefs.speed === 1 ? 2 : 1
+      prefs.speed = prefs.speed === 1 ? .7 : prefs.speed === .7 ? 2 : 1
       save('paper-prefs-v2', prefs)
       syncNav()
       break
@@ -1202,7 +1573,7 @@ function act(key) {
     case 'campApplyRemove':
       expedition.campRemove(+b); openExpeditionPanel(); break
     case 'hand':
-      if (!isMyTurn() || game.phase !== 'play' || flash) return
+      if (!isMyTurn() || game.phase !== 'play' || flash || game.volley) return
       battleAudio.paper(selected === +b ? 'place' : 'slide')
       selected = selected === +b ? null : +b
       paint(); break
@@ -1258,7 +1629,7 @@ function act(key) {
       else { game.concede(); commit() }
       break
     case 'end':
-      if (!flash && isMyTurn()) {
+      if (!flash && !game.volley && isMyTurn()) {
         if (!sendGuestAction({ kind: 'end' }) && game.end()) advance()
       }
       break
@@ -1279,7 +1650,7 @@ function act(key) {
 const dragSystem = createCardDragSystem({
   getGame: () => game,
   getMySeat: mySeat,
-  canInteract: () => !modal.open && isMyTurn() && game.phase === 'play' && !flash,
+  canInteract: () => !modal.open && isMyTurn() && game.phase === 'play' && !flash && !game.volley,
   onSound: name => { battleAudio.unlock(); battleAudio.paper(name) },
   onBurn: uid => { if (!sendGuestAction({ kind: 'burn', uid })) advance(game.burnCard(uid)) },
   onTrap: uid => { if (!sendGuestAction({ kind: 'trap', uid })) advance(game.setTrap(uid)) },
@@ -1318,7 +1689,7 @@ document.addEventListener('click', e => {
 modal.addEventListener('cancel', e => { e.preventDefault(); if (mode !== 'choices') closePanel() })
 modal.addEventListener('change', e => { if (e.target.id === 'initialMap') setup.scene = e.target.value })
 document.addEventListener('keydown', e => {
-  if (modal.open || game.active || game.phase !== 'play') return
+  if (modal.open || !isMyTurn() || flash || game.phase !== 'play') return
   if (e.key === 'Escape') act('cancel')
   if (/^[1-9]$/.test(e.key)) {
     const piece = game.current.hand[Number(e.key) - 1]
@@ -1328,26 +1699,36 @@ document.addEventListener('keydown', e => {
 
 function openWelcomePanel() {
   mode = 'welcome'
-  panel('纸上风云 · 电子觉醒 V2.0', `
-    <p style="text-align:center;margin-bottom:12px">已全面重构为电子化策略卡牌：<b>贝塞尔曲线拖动释放</b> · <b>墨力无限连攻</b> · <b>概率暴击与小数乘区</b> · <b>十大空间法则</b></p>
-    <div class="camp-choices">
-      <div class="camp-box">
-        <h3>🗺️ 纸上远征（肉鸽爬塔）</h3>
-        <p>10 张专属构筑牌库 + 遗物 + 红笔改卡 + 二阶段狂暴首领战！</p>
-        ${action('expedition', '开启远征', '', 'brush')}
-      </div>
-      <div class="camp-box">
-        <h3>🌐 好友实时联机</h3>
-        <p>生成房间号与邀请链接，WebRTC 点对点直连 1v1 对战！</p>
-        ${action('pvp', '创建 / 加入房间', '', 'brush')}
-      </div>
-      <div class="camp-box">
-        <h3>⚔️ 自由对战（1v1 / 2v2）</h3>
-        <p>随机三选一挑选英雄，拖动卡牌体验贝塞尔瞄准与元素连招！</p>
-        ${action('start', '🎲 三选一开战', '', 'brush')}
-      </div>
-    </div>`, true)
+  const modes = [
+    ['setup', '自由对战', '选角色 · 单挑或四人组队', 'peak'],
+    ['expedition', '单人远征', '五场冒险 · 一路收集新牌', 'forest'],
+    ...(!globalThis.paperAssets ? [['pvp', '好友联机', '邀请好友 · 在线单挑', 'orbit']] : []),
+    ['practice', '连招练习场', '固定手牌 · 随时重试', 'abyss']
+  ]
+  panel('纸上风云 · 选择玩法', '<div class="modeGrid">' + modes.map(([k,title,desc,scene]) =>
+    action(k, `<b>${title}</b><small>${desc}</small>`, '', 'modeTile', `style="background-image:linear-gradient(0deg,#121418ed,transparent),url('${sceneImage(scene)}')"`)
+  ).join('') + '</div>', true)
 }
+
+function hintAt(el) {
+  const box = $('hint')
+  if (!el || modal.open || !document.getElementById('dragLayer').hidden) { box.hidden = true; return }
+  const [title, detail] = el.dataset.tip.split('｜')
+  box.replaceChildren()
+  const heading = document.createElement('b')
+  heading.textContent = title
+  box.append(heading, detail || '')
+  box.hidden = false
+  const rect = el.getBoundingClientRect()
+  const x = Math.max(8, Math.min(innerWidth - box.offsetWidth - 8, rect.left + rect.width / 2 - box.offsetWidth / 2))
+  const y = rect.top > box.offsetHeight + 15 ? rect.top - box.offsetHeight - 9 : rect.bottom + 9
+  box.style.left = x + 'px'
+  box.style.top = Math.min(innerHeight - box.offsetHeight - 8, y) + 'px'
+}
+document.addEventListener('pointerover', e => { if (e.pointerType !== 'touch') hintAt(e.target.closest('[data-tip]')) })
+document.addEventListener('pointerout', e => { if (!e.relatedTarget) hintAt(null) })
+document.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) hintAt(e.target.closest('[data-tip]')) })
+for (const type of ['pointerdown', 'focusout', 'scroll']) document.addEventListener(type, () => hintAt(null), true)
 
 syncNav()
 advance(null, true)
@@ -1357,6 +1738,4 @@ const inviteRoom = new URLSearchParams(window.location.search).get('room')
 if (inviteRoom) {
   openPvpPanel(inviteRoom)
   act('pvpJoin:' + inviteRoom)
-} else {
-  openWelcomePanel()
 }
