@@ -52,6 +52,19 @@ test('火和爆前后顺序都可以，标记一次有效，只能对同一人�
   }
 })
 
+test('烈焰引爆被暗置烟雾弹闪避时保留灼热标记', () => {
+  const g = battle('火棒 手榴弹 手榴弹', 'forest', [5, 25])
+  play(g, '火棒', 1)
+  assert.equal(g.players[1].marks.burn, 2)
+  g.players[1].traps = [{ name: '烟雾弹', uid: g.uid++ }]
+  const hp = g.players[1].hp
+  const ev = play(g, '手榴弹', 1)
+  assert.equal(ev.negated, true)
+  assert.equal(ev.combos[0].key, 'blast')
+  assert.equal(g.players[1].marks.burn, 2)
+  assert.equal(g.players[1].hp, hp)
+})
+
 test('一起打按段扣费，支持存档恢复，换回合清空兽潮', () => {
   let g = practice('beast')
   const option = g.comboOptions(g.current.hand[0].uid)[0]

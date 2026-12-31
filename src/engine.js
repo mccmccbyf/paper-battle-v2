@@ -953,11 +953,6 @@ export class DuelV2 {
         p.beastsPlayed++
         ;(p.beastNames ??= []).push(c.name)
       }
-      if (plan.combos.some(x => x.key === 'blast')) {
-        delete q.marks.burn
-        delete q.marks.fuse
-      }
-
       // 蓄力核弹：除非有【宇宙核心】遗物，否则先进入 1 回合蓄力预警！
       if (c.charge && !opt.slot && !this.hasRelic('cosmos', p)) {
         p.charging = { card: c.name, from: piece.name, target: q.side, damage: event.damage, turns: 1, plan }
@@ -1164,6 +1159,11 @@ export class DuelV2 {
       }
 
       q.hp = round1(q.hp - damage)
+      // 烈焰引爆只在攻击真正命中后消耗灼热/引信，被拦截或抵消时保留标记
+      if (event.combos?.some(x => x.key === 'blast')) {
+        delete q.marks.burn
+        delete q.marks.fuse
+      }
       const prevented = round1(Math.max(0, rawAfterRoll - damage))
       event.result = (prevented > 0 ? `抵挡 ${fmtNum(prevented)} · ` : '') + `扣 ${fmtNum(damage)} 血`
 
