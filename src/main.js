@@ -1327,10 +1327,6 @@ function schedule() {
     timer = setTimeout(() => advance(null, true), playback.duration)
   } else if (authority && game.pulses?.length) {
     advance(game.pulses.shift())
-  } else if (authority && game.pendingChargeEvent) {
-    const ev = game.pendingChargeEvent
-    game.pendingChargeEvent = null
-    advance(ev)
   } else if (authority && game.phase === 'play' && game.volley) {
     advance(game.nextCombo())
   } else if (game.phase === 'over') show('over')
@@ -1476,7 +1472,11 @@ function act(key) {
       break
     case 'pvpJoin': {
       const code = ($('pvpRoomInput')?.value || b || '').trim().toUpperCase()
-      if (!code) return
+      if (!/^PB\d{4}$/.test(code)) {
+        netState.status = '请输入正确的房间号，格式如 PB1234'
+        openPvpPanel()
+        break
+      }
       netState = { active: true, role: 'guest', mySeat: 1, roomCode: code, inviteUrl: '', status: `正在连接房间 ${code}...` }
       openPvpPanel(code)
       net.join(code, {
@@ -1729,8 +1729,8 @@ syncNav()
 advance(null, true)
 
 // 如果链接自带 ?room=PBxxxx，自动弹出联机加入并尝试直连；否则展示模式选择欢迎页
-const inviteRoom = new URLSearchParams(window.location.search).get('room')
-if (inviteRoom) {
+const inviteRoom = (new URLSearchParams(window.location.search).get('room') || '').trim().toUpperCase()
+if (/^PB\d{4}$/.test(inviteRoom)) {
   openPvpPanel(inviteRoom)
   act('pvpJoin:' + inviteRoom)
 }
